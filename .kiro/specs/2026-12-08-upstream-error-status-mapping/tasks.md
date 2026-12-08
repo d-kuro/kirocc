@@ -136,7 +136,7 @@ Ajuste em relação ao design: o `message` do Kiro também vai para um campo `Me
 - [x] T2 tradução (`858d5d3`)
 - [x] T3 pontos de chamada (`fd7c405`)
 - [x] T4 validação local e docs (`0b2a8ad`)
-- [ ] T5 painel final e PR
+- [x] T5 painel final e PR
 
 ## Execução
 
@@ -227,3 +227,23 @@ Correções (commit `fix(messages): keep non-4xx upstream errors retryable`):
 - Testes novos: 200 com `ThrottlingException`, 302, 408 e 409 em `TestUpstreamCallError` (RED confirmado antes da correção); `TestE2E_UpstreamTransientExceptionIn200_StaysRetryable`; truncamento com caracteres multibyte.
 - Sugestões não bloqueantes adotadas: constantes `errTypePermission` e `errTypeRateLimit` no bloco de re-exports; `upstreamMessage` renomeada para `capUpstreamMessage` (sombreava um parâmetro); os dois retornos de 400 unificados; `readAll` com `io.ReadAll`; constante de mensagem sem escape.
 - Sugestões não adotadas, com motivo: validar o formato do `Retry-After` (o valor vem de um header já parseado pelo cliente HTTP do Go, sem CR/LF; fica como melhoria futura); `RetryAfter` dentro de `newUpstreamError` (o design pede só no ramo 429/5xx); `retryAfter` como campo de `streamFinalError` (mudaria uma struct compartilhada sem ganho de comportamento).
+
+### Painel final, rodada 2 (snapshot `db38279f9fbae4fc`)
+
+| Revisor | Status |
+|---|---|
+| `manuca_spec_correctness` | PASS |
+| `manuca_security_operations` | PASS |
+| `manuca_clean_code` | PASS |
+| `manuca_simplicity` | PASS |
+| `manuca_overengineering` | PASS |
+| `manuca_complexity` | PASS |
+| `manuca_best_practices` | PASS |
+
+Sugestões não bloqueantes registradas para depois (não aplicadas para não invalidar o snapshot aprovado):
+
+- Testar o caminho "keep-alive já enviado, falha na 2ª tentativa de `callAndHandle`" (ramo `committed` de `WriteFinalError`); correto por inspeção.
+- Enviar `Retry-After` também no streaming ainda não comprometido.
+- Tratar 400 com exceção AWS de throttling como repetível (Kiro hoje manda throttling como 429).
+- Redigir substrings `arn:aws:` na mensagem repassada ao cliente.
+- Constante nomeada para `INVALID_MODEL_ID`; evitar o parse duplo do corpo no ramo 200.
