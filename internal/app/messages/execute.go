@@ -26,9 +26,10 @@ type invocation struct {
 }
 
 // callAndHandle performs one upstream call for the invocation and streams or
-// buffers the response to w. Returns a non-empty reason if the request failed
-// before semantic output was promoted. Transport keep-alives do not prevent
-// that transparent retry.
+// buffers the response to w. Returns a non-empty retry reason if the request
+// failed before semantic output was promoted (transport keep-alives do not
+// prevent that transparent retry); returns "" once a reply or a final error
+// was written.
 func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, session *streamSession, inv *invocation, attempt int) string {
 	_, short := logging.TraceIDs(ctx)
 	capture := newUpstreamAttemptCapture(ctx, s.captureEnabled, inv.payload, inv.model, inv.thinking, inv.req.Stream, attempt)
@@ -49,11 +50,12 @@ func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, sess
 		capture.setResponseHeaders(apiResp.Header)
 	}
 
+	emptyDiag := []any{"attempt", attempt, "model", inv.model, "effort", effortOf(inv.payload)}
 	var reason string
 	if inv.req.Stream {
-		reason = s.handleStreamingResponse(ctx, session, apiResp, inv.model, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, inv.req.MaxTokens, apiResp.PromptTokens, capture, inv.toolNameMap)
+		reason = s.handleStreamingResponse(ctx, session, apiResp, inv.model, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, inv.req.MaxTokens, apiResp.PromptTokens, capture, inv.toolNameMap, emptyDiag)
 	} else {
-		reason = s.handleNonStreamingResponse(ctx, w, apiResp, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, inv.req.MaxTokens, apiResp.PromptTokens, capture, inv.toolNameMap)
+		reason = s.handleNonStreamingResponse(ctx, w, apiResp, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, inv.req.MaxTokens, apiResp.PromptTokens, capture, inv.toolNameMap, emptyDiag)
 	}
 	if reason == retryReasonEmptyVisibleEndTurn {
 		capture.logCapture(ctx, reason)
@@ -61,9 +63,10 @@ func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, sess
 	return reason
 }
 
-// executeWithRetry runs the invocation and handles retryable invalidStateEvent
-// responses by clearing ConversationID and attempting once more. Terminal error
-// responses are written to w and the function returns.
+// executeWithRetry runs the invocation and retries it once on a retryable
+// reason: an empty visible end_turn (handled by the configured emptyRetry
+// policy) or a retryable invalidStateEvent (retried at once on a fresh
+// conversation ID). Terminal error responses are written to w.
 func (s *Service) executeWithRetry(ctx context.Context, w http.ResponseWriter, inv *invocation) {
 	if inv.req.Stream {
 		session := newStreamSession(ctx, w, s.keepAliveInterval)
@@ -86,11 +89,28 @@ func (s *Service) executeRetry(ctx context.Context, w http.ResponseWriter, sessi
 		"trace_id", short,
 		"reason", reason,
 	)
-	// Clear conversation ID to break out of stuck state (empty_visible_end_turn
-	// or retryable invalidStateEvent like CONTENT_LENGTH_EXCEEDS_THRESHOLD).
-	inv.payload.ConversationState.ConversationID = ""
+	isEmptyRetry := reason == retryReasonEmptyVisibleEndTurn
+	if isEmptyRetry {
+		if err := s.emptyRetry.prepare(ctx, inv.payload); err != nil {
+			s.emptyRetry.logOutcome(ctx, short, inv.model, effortOf(inv.payload), emptyRetryCanceled)
+			return // client went away during the retry delay
+		}
+	} else {
+		// Clear conversation ID to break out of a stuck state signaled by a
+		// retryable invalidStateEvent like CONTENT_LENGTH_EXCEEDS_THRESHOLD.
+		inv.payload.ConversationState.ConversationID = ""
+	}
 
+	var rec *statusRecorder
+	if session == nil {
+		rec = &statusRecorder{ResponseWriter: w}
+		w = rec
+	}
 	reason2 := s.callAndHandle(ctx, w, session, inv, 2)
+	if isEmptyRetry {
+		failed := (session != nil && session.WroteFinalError()) || (rec != nil && rec.failed())
+		s.emptyRetry.logOutcome(ctx, short, inv.model, effortOf(inv.payload), retryOutcome(ctx, reason2, failed))
+	}
 	if reason2 == "" {
 		return
 	}

@@ -792,3 +792,32 @@ func TestAccumulator_TrailingBlobDoesNotOverrideStopSequence(t *testing.T) {
 		t.Fatalf("StopReason = %q, want stop_sequence to survive the trailing blob", a.StopReason)
 	}
 }
+
+func TestAccumulator_UpstreamStopReason(t *testing.T) {
+	var acc responseAccumulator
+	acc.ProcessEvent(kiroproto.Event{Type: kiroproto.EventMetadata, StopReason: "MAX_TOKENS"})
+	if acc.UpstreamStopReason != "MAX_TOKENS" {
+		t.Fatalf("UpstreamStopReason = %q, want MAX_TOKENS", acc.UpstreamStopReason)
+	}
+	if acc.StopReason != "" {
+		t.Fatalf("StopReason = %q, want empty (local stops only)", acc.StopReason)
+	}
+	acc.ProcessEvent(kiroproto.Event{Type: kiroproto.EventMetadata})
+	if acc.UpstreamStopReason != "MAX_TOKENS" {
+		t.Fatalf("metadata without stopReason cleared UpstreamStopReason: %q", acc.UpstreamStopReason)
+	}
+}
+
+func TestAccumulator_ThinkingFromTags(t *testing.T) {
+	var tags responseAccumulator
+	tags.ProcessEvent(kiroproto.Event{Type: kiroproto.EventAssistantResponse, Content: "<thinking>plan</thinking>"})
+	if !tags.ThinkingFromTags() {
+		t.Fatal("ThinkingFromTags = false, want true for <thinking> tags")
+	}
+
+	var native responseAccumulator
+	native.ProcessEvent(kiroproto.Event{Type: kiroproto.EventReasoningContent, ThinkingText: "plan"})
+	if native.ThinkingFromTags() {
+		t.Fatal("ThinkingFromTags = true, want false for reasoningContentEvent")
+	}
+}

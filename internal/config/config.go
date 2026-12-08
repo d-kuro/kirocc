@@ -22,6 +22,20 @@ const (
 	DefaultMaxRequestBody = 32 << 20
 	// DefaultKeepAliveInterval is the default idle time between SSE keep-alive comments.
 	DefaultKeepAliveInterval = 15 * time.Second
+	// DefaultEmptyRetryDelay is the default wait before retrying a
+	// thinking-only (empty visible) response in the delayed and nudge modes.
+	DefaultEmptyRetryDelay = time.Second
+	// MaxEmptyRetryDelay caps EmptyRetryDelay so a retry cannot stall a turn.
+	MaxEmptyRetryDelay = 10 * time.Second
+)
+
+// Empty-response retry modes. Immediate is the historical behavior: retry at
+// once with a fresh conversation ID. Delayed waits and keeps the conversation
+// ID, as a client re-send does. Nudge also asks the model for a visible reply.
+const (
+	EmptyRetryImmediate = "immediate"
+	EmptyRetryDelayed   = "delayed"
+	EmptyRetryNudge     = "nudge"
 )
 
 // Config is the runtime configuration for kirocc.
@@ -49,6 +63,12 @@ type Config struct {
 	OTel              bool
 	OTelBodyLimit     int
 	KeepAliveInterval time.Duration
+	// EmptyRetryMode selects how a thinking-only response is retried
+	// (EmptyRetryImmediate, EmptyRetryDelayed or EmptyRetryNudge). Empty means
+	// immediate.
+	EmptyRetryMode string
+	// EmptyRetryDelay is the wait before the retry in the delayed and nudge modes.
+	EmptyRetryDelay time.Duration
 	// ResponseHeaderTimeout bounds the wait for upstream response headers. Kiro
 	// sends headers only once the model starts, so a large prompt can sit here
 	// for a while; a stall past it is retried.
@@ -136,6 +156,10 @@ func ApplyEnvOverrides(cfg *Config) error {
 	if err := applyDuration("KIROCC_RESPONSE_HEADER_TIMEOUT", &cfg.ResponseHeaderTimeout); err != nil {
 		return err
 	}
+	applyString("KIROCC_EMPTY_RETRY_MODE", &cfg.EmptyRetryMode)
+	if err := applyDuration("KIROCC_EMPTY_RETRY_DELAY", &cfg.EmptyRetryDelay); err != nil {
+		return err
+	}
 	applyString("KIROCC_WEB_SEARCH_PROVIDER", &cfg.WebSearch.Provider)
 	applyString("KIROCC_WEB_SEARCH_API_KEY", &cfg.WebSearch.APIKey)
 	applyString("KIROCC_WEB_SEARCH_URL", &cfg.WebSearch.URL)
@@ -185,6 +209,14 @@ func (c *Config) Validate() error {
 	}
 	if c.ResponseHeaderTimeout != 0 && c.ResponseHeaderTimeout < time.Second {
 		return fmt.Errorf("response-header-timeout must be 0 or >= 1s, got %s", c.ResponseHeaderTimeout)
+	}
+	switch c.EmptyRetryMode {
+	case "", EmptyRetryImmediate, EmptyRetryDelayed, EmptyRetryNudge:
+	default:
+		return fmt.Errorf("empty-retry-mode must be immediate, delayed or nudge, got %q", c.EmptyRetryMode)
+	}
+	if c.EmptyRetryDelay < 0 || c.EmptyRetryDelay > MaxEmptyRetryDelay {
+		return fmt.Errorf("empty-retry-delay must be between 0 and %s, got %s", MaxEmptyRetryDelay, c.EmptyRetryDelay)
 	}
 	if c.KiroAPIRegion != "" {
 		if len(c.KiroAPIRegion) > maxRegionLen || !regionPattern.MatchString(c.KiroAPIRegion) {

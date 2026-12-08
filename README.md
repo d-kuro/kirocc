@@ -112,6 +112,8 @@ API keys are available for Kiro Pro, Pro+, Pro Max, and Power subscribers. On gr
 | `-kiro-api-region`         | (credential's region)     | Region for Kiro API endpoints (`runtime.<region>.kiro.dev`)                                      |
 | `-model-discovery`         | `true`                    | Fetch Kiro's model catalog at startup                                                            |
 | `-keepalive-interval`      | `15s`                     | SSE idle keep-alive interval (0 = disabled)                                                      |
+| `-empty-retry-mode`       | `immediate`               | How a thinking-only (empty visible) response is retried: `immediate` (retry at once with a fresh conversation ID), `delayed` (wait `-empty-retry-delay`, keep the conversation ID) or `nudge` (as `delayed`, plus a short reminder asking for a visible reply) |
+| `-empty-retry-delay`      | `1s`                      | Wait before the retry in `delayed`/`nudge` mode (0 to 10s)                                        |
 | `-response-header-timeout` | `30s`                     | Max wait for Kiro response headers (0 = no limit, otherwise >= 1s)                               |
 | `-web-search-provider`     | (none)                    | Run `web_search_20250305` proxy-side via `brave`, `tavily`, `exa` or `custom`; empty disables it |
 | `-web-search-api-key`      | (none)                    | API key for the search provider                                                                  |
@@ -149,6 +151,8 @@ Command-line options can be overridden with environment variables.
 | `KIRO_API_REGION`                | `-kiro-api-region`         |
 | `KIROCC_MODEL_DISCOVERY`         | `-model-discovery`         |
 | `KIROCC_KEEPALIVE_INTERVAL`      | `-keepalive-interval`      |
+| `KIROCC_EMPTY_RETRY_MODE`        | `-empty-retry-mode`        |
+| `KIROCC_EMPTY_RETRY_DELAY`       | `-empty-retry-delay`       |
 | `KIROCC_RESPONSE_HEADER_TIMEOUT` | `-response-header-timeout` |
 | `KIROCC_WEB_SEARCH_PROVIDER`     | `-web-search-provider`     |
 | `KIROCC_WEB_SEARCH_API_KEY`      | `-web-search-api-key`      |
@@ -328,7 +332,7 @@ Thinking is enabled by either of:
 
 An `Anthropic-Beta` header containing `context-1m` (e.g., `context-1m-2025-08-07`) is a pure context-window signal, matching Anthropic's long-context beta semantics: it routes the request to the model's 1M SKU but does **not** enable thinking. Claude Code sends this header automatically whenever the session model carries `[1m]`, so coupling it to thinking would force thinking on for every 1M session.
 
-Exception: the `[1m]` suffix on an **always-1M** model (`claude-opus-5-5[1m]` / `claude-opus-5[1m]` / `claude-opus-4-8[1m]` / `claude-opus-4-7[1m]` / `claude-opus-4-6[1m]` / `claude-sonnet-5-5[1m]` / `claude-sonnet-5[1m]` / `claude-fable-5-1[1m]`) is a first-class alias that only advertises the 1M context window — it does **not** enable thinking either (see [Model mappings](#model-mappings)). Thinking on those models is opt-in via the `thinking` field.
+Exception: the `[1m]` suffix on an **always-1M** model (`claude-opus-5-5[1m]` / `claude-opus-5[1m]` / `claude-opus-4-8[1m]` / `claude-opus-4-7[1m]` / `claude-opus-4-6[1m]` / `claude-sonnet-5-5[1m]` / `claude-haiku-5-5[1m]` / `claude-sonnet-5[1m]` / `claude-fable-5-1[1m]` / `claude-fable-5-2[1m]`) is a first-class alias that only advertises the 1M context window — it does **not** enable thinking either (see [Model mappings](#model-mappings)). Thinking on those models is opt-in via the `thinking` field.
 
 The suffix is matched case-insensitively because Claude Code may emit `[1M]`
 from internal call paths. Responses always use the canonical lowercase `[1m]`.
@@ -341,7 +345,7 @@ The reasoning effort sent to the backend is resolved as follows:
 
 Per-model allowed effort levels:
 
-- `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-opus-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-sonnet-5`, `claude-fable-5.1`: `low`, `medium`, `high`, `xhigh`, `max`
+- `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-opus-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-sonnet-5`, `claude-fable-5.1`, `claude-fable-5.2`: `low`, `medium`, `high`, `xhigh`, `max`
 - `claude-opus-4.6`, `claude-sonnet-4.6` (and their `-1m` variants): `low`, `medium`, `high`, `max` (no `xhigh`; clamps to `max`)
 - Models not listed here fall back to the enum advertised by [model discovery](#automatic-model-discovery), if any
 - All other models omit `additionalModelRequestFields` entirely
@@ -451,10 +455,14 @@ Queries leave the machine for a third-party API, so the feature is off unless a 
 | `claude-sonnet-5[1m]`   | `claude-sonnet-5`      | 1M             |
 | `claude-fable-5-1`      | `claude-fable-5.1`     | 1M             |
 | `claude-fable-5-1[1m]`  | `claude-fable-5.1`     | 1M             |
+| `claude-fable-5-2`      | `claude-fable-5.2`     | 1M             |
+| `claude-fable-5-2[1m]`  | `claude-fable-5.2`     | 1M             |
 | `claude-opus-5-5`       | `claude-opus-5.5`      | 1M             |
 | `claude-opus-5-5[1m]`   | `claude-opus-5.5`      | 1M             |
 | `claude-sonnet-5-5`     | `claude-sonnet-5.5`    | 1M             |
 | `claude-sonnet-5-5[1m]` | `claude-sonnet-5.5`    | 1M             |
+| `claude-haiku-5-5`      | `claude-haiku-5.5`     | 1M             |
+| `claude-haiku-5-5[1m]`  | `claude-haiku-5.5`     | 1M             |
 | `claude-sonnet-4-6`     | `claude-sonnet-4.6`    | 200k           |
 | `claude-sonnet-4-6[1m]` | `claude-sonnet-4.6-1m` | 1M             |
 | `claude-sonnet-4.5`     | `claude-sonnet-4.5`    | 200k           |
@@ -474,7 +482,7 @@ Queries leave the machine for a third-party API, so the feature is off unless a 
 | `claude-gpt-5.6-terra`  | `gpt-5.6-terra`        | 272k           |
 | `claude-gpt-5.6-luna`   | `gpt-5.6-luna`         | 272k           |
 
-Opus 5.5, Sonnet 5.5, Opus 5, Opus 4.6, 4.7, 4.8, Sonnet 5, and Fable 5.1 always use 1M context (no 200k SKU exists upstream). Unlike Sonnet 4.6, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-opus-5`, `claude-sonnet-5`, and `claude-fable-5.1` have no separate `-1m` SKU: each single SKU is always 1M. The explicit `[1m]`-suffixed aliases (`claude-opus-5-5[1m]` / `claude-opus-5[1m]` / `claude-opus-4-8[1m]` / `claude-opus-4-7[1m]` / `claude-opus-4-6[1m]` / `claude-sonnet-5-5[1m]` / `claude-sonnet-5[1m]` / `claude-fable-5-1[1m]`) are first-class entries that preserve the suffix verbatim in the response `model` field and do **not** enable extended thinking. On these always-1M models, thinking is opt-in via the `thinking` field; the `[1m]` suffix remains a thinking opt-in for models without a first-class always-1M alias.
+Opus 5.5, Sonnet 5.5, Haiku 5.5, Opus 5, Opus 4.6, 4.7, 4.8, Sonnet 5, Fable 5.1, and Fable 5.2 always use 1M context (no 200k SKU exists upstream). Unlike Sonnet 4.6, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5.1`, and `claude-fable-5.2` have no separate `-1m` SKU: each single SKU is always 1M. The explicit `[1m]`-suffixed aliases (`claude-opus-5-5[1m]` / `claude-opus-5[1m]` / `claude-opus-4-8[1m]` / `claude-opus-4-7[1m]` / `claude-opus-4-6[1m]` / `claude-sonnet-5-5[1m]` / `claude-haiku-5-5[1m]` / `claude-sonnet-5[1m]` / `claude-fable-5-1[1m]` / `claude-fable-5-2[1m]`) are first-class entries that preserve the suffix verbatim in the response `model` field and do **not** enable extended thinking. On these always-1M models, thinking is opt-in via the `thinking` field; the `[1m]` suffix remains a thinking opt-in for models without a first-class always-1M alias.
 
 Unmatched `claude-*` models are passed through as-is. Non-claude models fall back to `claude-sonnet-4.6` (the `gpt-5.6-*` IDs and their `claude-gpt-5.6-*` discovery aliases above are explicit entries and do not fall back).
 

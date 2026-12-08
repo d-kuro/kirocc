@@ -29,7 +29,7 @@ func roundCredits(c float64) float64 {
 
 const retryReasonEmptyVisibleEndTurn = "empty_visible_end_turn"
 
-func (s *Service) handleStreamingResponse(ctx context.Context, session *streamSession, apiResp *kiroclient.Response, kiroModel, model string, contextWindowSize int, stopSequences []string, maxTokens int, preCountedInputTokens int, capture *upstreamAttemptCapture, toolNameMap map[string]string) string {
+func (s *Service) handleStreamingResponse(ctx context.Context, session *streamSession, apiResp *kiroclient.Response, kiroModel, model string, contextWindowSize int, stopSequences []string, maxTokens int, preCountedInputTokens int, capture *upstreamAttemptCapture, toolNameMap map[string]string, emptyDiag []any) string {
 	traceID, short := logging.TraceIDs(ctx)
 
 	sw := respconv.NewSSEWriter(ctx, session, model, contextWindowSize, stopSequences, maxTokens, preCountedInputTokens)
@@ -143,9 +143,12 @@ func (s *Service) handleStreamingResponse(ctx context.Context, session *streamSe
 		args := []any{
 			"trace_id", short,
 			"thinking_chars", sw.ThinkingLen(),
+			"thinking_from_tags", sw.ThinkingFromTags(),
+			"upstream_stop_reason", sw.UpstreamStopReason(),
 			"has_tool_use", false,
 			"retry", true,
 		}
+		args = append(args, emptyDiag...)
 		args = append(args, capture.logAttrs()...)
 		slog.WarnContext(ctx, "empty visible end_turn detected", args...)
 		if credits, ok := sw.Credits(); ok {
@@ -173,7 +176,7 @@ func (s *Service) handleStreamingResponse(ctx context.Context, session *streamSe
 	return ""
 }
 
-func (s *Service) handleNonStreamingResponse(ctx context.Context, w http.ResponseWriter, apiResp *kiroclient.Response, model string, contextWindowSize int, stopSequences []string, maxTokens int, preCountedInputTokens int, capture *upstreamAttemptCapture, toolNameMap map[string]string) string {
+func (s *Service) handleNonStreamingResponse(ctx context.Context, w http.ResponseWriter, apiResp *kiroclient.Response, model string, contextWindowSize int, stopSequences []string, maxTokens int, preCountedInputTokens int, capture *upstreamAttemptCapture, toolNameMap map[string]string, emptyDiag []any) string {
 	traceID, short := logging.TraceIDs(ctx)
 	acc := respconv.NewNonStreamingAccumulator(contextWindowSize, stopSequences, maxTokens, preCountedInputTokens)
 	acc.SetToolNameMap(toolNameMap)
@@ -230,9 +233,12 @@ func (s *Service) handleNonStreamingResponse(ctx context.Context, w http.Respons
 		args := []any{
 			"trace_id", short,
 			"thinking_chars", acc.ThinkingLen(),
+			"thinking_from_tags", acc.ThinkingFromTags(),
+			"upstream_stop_reason", acc.UpstreamStopReason(),
 			"has_tool_use", false,
 			"retry", true,
 		}
+		args = append(args, emptyDiag...)
 		args = append(args, capture.logAttrs()...)
 		slog.WarnContext(ctx, "empty visible end_turn detected", args...)
 		if credits, ok := acc.Credits(); ok {

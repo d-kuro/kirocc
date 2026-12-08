@@ -42,6 +42,15 @@ func WithKeepAliveInterval(interval time.Duration) ServerOption {
 	return func(s *Server) { s.keepAliveInterval = interval }
 }
 
+// WithEmptyRetry sets how thinking-only responses are retried. See
+// messages.WithEmptyRetry.
+func WithEmptyRetry(mode string, delay time.Duration) ServerOption {
+	return func(s *Server) {
+		s.emptyRetryMode = mode
+		s.emptyRetryDelay = delay
+	}
+}
+
 // WithMaxRequestBody caps the client request body in bytes. Zero disables the cap.
 func WithMaxRequestBody(limit int64) ServerOption {
 	return func(s *Server) { s.maxRequestBody = limit }
@@ -54,6 +63,8 @@ type Server struct {
 	otelBodyLimit       int
 	captureEnabled      bool
 	keepAliveInterval   time.Duration
+	emptyRetryMode      string
+	emptyRetryDelay     time.Duration
 	maxRequestBody      int64
 	webSearch           websearch.Provider
 	webSearchMaxResults int
@@ -75,6 +86,7 @@ func New(authMgr messagesapp.TokenGetter, apiKey string, client kiroclient.Clien
 		messagesapp.WithCapture(s.captureEnabled),
 		messagesapp.WithKeepAliveInterval(s.keepAliveInterval),
 		messagesapp.WithMaxRequestBody(s.maxRequestBody),
+		messagesapp.WithEmptyRetry(s.emptyRetryMode, s.emptyRetryDelay),
 		messagesapp.WithWebSearch(s.webSearch, s.webSearchMaxResults),
 	)
 	s.registerRoutes()

@@ -37,6 +37,7 @@ type upstreamCapturedEvent struct {
 	UtteranceID            string  `json:"utterance_id,omitempty"`
 	InvalidStateReason     string  `json:"invalid_state_reason,omitempty"`
 	ErrorMessage           string  `json:"error_message,omitempty"`
+	StopReason             string  `json:"stop_reason,omitempty"`
 }
 
 type upstreamAttemptCapture struct {
@@ -143,6 +144,7 @@ func (c *upstreamAttemptCapture) recordEvent(e kiroproto.Event) {
 		UtteranceID:            e.UtteranceID,
 		InvalidStateReason:     e.InvalidStateReason,
 		ErrorMessage:           e.ErrorMessage,
+		StopReason:             e.StopReason,
 	}
 	c.events = append(c.events, evt)
 

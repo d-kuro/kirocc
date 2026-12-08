@@ -39,6 +39,8 @@ type Event struct {
 	// invalidStateEvent
 	InvalidStateReason string
 	ErrorMessage       string
+	// metadataEvent stop reason reported by Kiro (e.g. END_TURN)
+	StopReason string
 }
 
 // ErrorText returns the error message, falling back to InvalidStateReason.
@@ -97,7 +99,22 @@ func ParseStream(ctx context.Context, r io.Reader, callback func(Event) bool) er
 			return err
 		}
 
-		msgType, eventType := extractFrameHeaders(headers)
+		msgType, eventType, errorCode, errorMessage := extractFrameHeaders(headers)
+
+		// Unmodeled errors carry their details in headers, without an event
+		// type or JSON payload. Use the existing terminal-exception path so
+		// callers cannot mistake an upstream failure for a successful EOF.
+		if msgType == "error" {
+			if errorMessage == "" {
+				errorMessage = "upstream error frame"
+			}
+			callback(Event{
+				Type:               EventException,
+				ErrorMessage:       errorMessage,
+				InvalidStateReason: errorCode,
+			})
+			return nil
+		}
 
 		// Handle exception frames (stream-level errors).
 		if msgType == "exception" {
@@ -155,6 +172,7 @@ func ParseStream(ctx context.Context, r io.Reader, callback func(Event) bool) er
 
 		case EventMetadata:
 			var m struct {
+				StopReason string `json:"stopReason"`
 				TokenUsage struct {
 					UncachedInputTokens   int `json:"uncachedInputTokens"`
 					OutputTokens          int `json:"outputTokens"`
@@ -173,6 +191,7 @@ func ParseStream(ctx context.Context, r io.Reader, callback func(Event) bool) er
 					OutputTokens:          tu.OutputTokens,
 					TotalTokens:           tu.TotalTokens,
 					InputTokens:           tu.UncachedInputTokens + tu.CacheReadInputTokens,
+					StopReason:            m.StopReason,
 				})
 			} else {
 				slog.Warn("kiro: failed to decode event", "type", eventType, "err", err)

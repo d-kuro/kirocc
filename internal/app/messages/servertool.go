@@ -78,6 +78,26 @@ type serverToolOrchestrator struct {
 	// dropNames are the synthetic Kiro tool names this orchestrator intercepts.
 	// Fixed once at construction: the active contexts never change afterwards.
 	dropNames []string
+	// retryNudge makes the next built payload carry emptyRetryNudge. Set by
+	// the nudge retry mode and cleared once used.
+	retryNudge bool
+	// attempt is 1 for the first run of the loop and 2 for the empty-response
+	// retry; it is only logged.
+	attempt int
+}
+
+// emptyDiag returns the log attributes for an empty visible end_turn in the
+// server-tool loop. It carries no reasoning or prompt content.
+func (o *serverToolOrchestrator) emptyDiag(short string, thinkingChars int, fromTags bool, stopReason string) []any {
+	return []any{
+		"trace_id", short,
+		"thinking_chars", thinkingChars,
+		"thinking_from_tags", fromTags,
+		"upstream_stop_reason", stopReason,
+		"attempt", o.attempt,
+		"model", o.buildOpts.ModelID,
+		"effort", o.buildOpts.Effort,
+	}
 }
 
 // dropToolNames returns the synthetic Kiro tool names the orchestrator
@@ -278,7 +298,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			// Detect empty visible end_turn (thinking-only response) and signal retry.
 			if !localStop && sw.IsEmptyVisibleEndTurn() && !session.IsPromoted() {
 				session.Discard()
-				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", "trace_id", short)
+				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", o.emptyDiag(short, sw.ThinkingLen(), sw.ThinkingFromTags(), sw.UpstreamStopReason())...)
 				if credits, ok := totals.creditsWith(sw.Credits()); ok {
 					logAbortedAttemptCredits(ctx, short, credits, retryReasonEmptyVisibleEndTurn)
 				}
@@ -476,7 +496,7 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 		if interceptedName == "" {
 			// Detect empty visible end_turn (thinking-only response) and signal retry.
 			if acc.IsEmptyVisibleEndTurn() {
-				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", "trace_id", short)
+				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", o.emptyDiag(short, acc.ThinkingLen(), acc.ThinkingFromTags(), acc.UpstreamStopReason())...)
 				if totals.hasCredits {
 					logAbortedAttemptCredits(ctx, short, totals.credits, retryReasonEmptyVisibleEndTurn)
 				}
@@ -757,7 +777,13 @@ func buildSearchInput(query string, maxResults int) map[string]any {
 func (o *serverToolOrchestrator) buildPayload(msgs []anthropic.Message) (*kiroproto.Payload, *reqconv.ToolNameMap, error) {
 	tmpReq := *o.req
 	tmpReq.Messages = msgs
-	return reqconv.BuildPayload(&tmpReq, o.buildOpts)
+	payload, nameMap, err := reqconv.BuildPayload(&tmpReq, o.buildOpts)
+	if err == nil && o.retryNudge {
+		// Only the first round of a nudged retry carries the reminder.
+		appendNudge(&payload.ConversationState.CurrentMessage.UserInputMessage)
+		o.retryNudge = false
+	}
+	return payload, nameMap, err
 }
 
 // parseToolSearchInput extracts query and max_results from the ToolSearch tool input JSON.
