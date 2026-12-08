@@ -92,6 +92,34 @@ func TestUpstreamCallError(t *testing.T) {
 			wantMessage: "upstream API error",
 		},
 		{
+			name:        "200 with a transient exception envelope stays a retryable api error",
+			err:         &kiroclient.UpstreamError{Status: 200, Exception: "ThrottlingException", Message: "Rate exceeded"},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
+			name:        "3xx stays a retryable api error",
+			err:         &kiroclient.UpstreamError{Status: 302},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
+			name:        "408 stays a retryable api error",
+			err:         &kiroclient.UpstreamError{Status: 408, Message: "timeout"},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
+			name:        "409 stays a retryable api error",
+			err:         &kiroclient.UpstreamError{Status: 409, Message: "conflict"},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
 			name:        "transport error stays a retryable api error",
 			err:         io.EOF,
 			wantStatus:  http.StatusBadGateway,
@@ -111,6 +139,13 @@ func TestUpstreamCallError(t *testing.T) {
 			wantStatus:  http.StatusBadRequest,
 			wantType:    "invalid_request_error",
 			wantMessage: longMessage[:300],
+		},
+		{
+			name:        "long multibyte Kiro message is truncated by characters",
+			err:         &kiroclient.UpstreamError{Status: 400, Message: strings.Repeat("ã", 400)},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: strings.Repeat("ã", 300),
 		},
 	}
 	for _, tt := range tests {

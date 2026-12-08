@@ -17,6 +17,8 @@ const (
 	errTypeAPI            = httpx.ErrTypeAPI
 	ErrTypeAuthentication = httpx.ErrTypeAuthentication
 	errTypeStreamError    = httpx.ErrTypeStream
+	errTypePermission     = httpx.ErrTypePermission
+	errTypeRateLimit      = httpx.ErrTypeRateLimit
 )
 
 // retryableInvalidStateReasons are invalidStateEvent reasons that can be resolved
@@ -83,29 +85,39 @@ const maxUpstreamMessageRunes = 300
 
 // upstreamCallError translates an error returned by GenerateAssistantResponse
 // into the error sent to the client, so a definitive Kiro rejection (invalid
-// model, bad request, auth) is not reported as a retryable 502. Only the AWS
-// "message" field is forwarded, never the raw body. The second return value is
-// the Retry-After value to send with a 429, or "".
+// model, bad request, auth) is not reported as a retryable 502. Anything that
+// is not a definitive 4xx (5xx, 408, 409, a 200 carrying an exception
+// envelope, transport errors) stays a retryable 502. Only the AWS "message"
+// field is forwarded, never the raw body. The second return value is the
+// Retry-After value to send with a 429, or "".
 func upstreamCallError(err error, requestedModel string) (streamFinalError, string) {
 	ue, ok := errors.AsType[*kiroclient.UpstreamError](err)
-	if !ok || ue.Status >= http.StatusInternalServerError {
+	if !ok || !isDefinitiveClientError(ue.Status) {
 		return newStreamFinalError(http.StatusBadGateway, errTypeAPI, "upstream API error"), ""
 	}
 	switch ue.Status {
 	case http.StatusUnauthorized:
 		return newStreamFinalError(http.StatusUnauthorized, ErrTypeAuthentication, "upstream authentication failed"), ""
 	case http.StatusForbidden:
-		return newStreamFinalError(http.StatusForbidden, httpx.ErrTypePermission, "upstream denied access"), ""
+		return newStreamFinalError(http.StatusForbidden, errTypePermission, "upstream denied access"), ""
 	case http.StatusTooManyRequests:
-		msg := upstreamMessage(ue.Message, "upstream rate limit exceeded")
-		return newStreamFinalError(http.StatusTooManyRequests, httpx.ErrTypeRateLimit, msg), ue.RetryAfter
+		msg := capUpstreamMessage(ue.Message, "upstream rate limit exceeded")
+		return newStreamFinalError(http.StatusTooManyRequests, errTypeRateLimit, msg), ue.RetryAfter
 	}
+	msg := capUpstreamMessage(ue.Message, "upstream rejected the request")
 	if ue.Reason == "INVALID_MODEL_ID" {
-		msg := fmt.Sprintf("model %q is not available for this Kiro account or organization", requestedModel)
-		return newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, msg), ""
+		msg = fmt.Sprintf("model %q is not available for this Kiro account or organization", requestedModel)
 	}
-	msg := upstreamMessage(ue.Message, "upstream rejected the request")
 	return newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, msg), ""
+}
+
+// isDefinitiveClientError reports whether an upstream status is a 4xx that
+// retrying cannot fix. 408 and 409 are excluded because clients retry them.
+func isDefinitiveClientError(status int) bool {
+	if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
+		return false
+	}
+	return status != http.StatusRequestTimeout && status != http.StatusConflict
 }
 
 // writeUpstreamCallError writes a translated upstream error as a JSON response,
@@ -117,9 +129,9 @@ func writeUpstreamCallError(w http.ResponseWriter, final streamFinalError, retry
 	httpx.WriteError(w, final.status, final.jsonType, final.jsonMessage)
 }
 
-// upstreamMessage returns the Kiro message capped at maxUpstreamMessageRunes,
+// capUpstreamMessage returns the Kiro message capped at maxUpstreamMessageRunes,
 // or fallback when Kiro sent none.
-func upstreamMessage(message, fallback string) string {
+func capUpstreamMessage(message, fallback string) string {
 	if message == "" {
 		return fallback
 	}

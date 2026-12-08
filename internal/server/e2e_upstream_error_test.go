@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ var invalidModelErr = &kiroclient.UpstreamError{
 	Message: "Invalid model ID. Please select a different model to continue.",
 }
 
-const wantInvalidModelMessage = `model \"claude-haiku-4-5\" is not available for this Kiro account or organization`
+const wantInvalidModelMessage = `model "claude-haiku-4-5" is not available for this Kiro account or organization`
 
 // toolSearchThenErrorClient answers the first call with a ToolSearch tool
 // use, so the server-tool loop streams semantic output, and fails the second
@@ -59,15 +60,11 @@ func assertErrorBody(t *testing.T, body, wantType, wantMessage string) {
 
 func readAll(t *testing.T, resp *http.Response) string {
 	t.Helper()
-	var sb strings.Builder
-	buf := make([]byte, 4096)
-	for {
-		n, err := resp.Body.Read(buf)
-		sb.Write(buf[:n])
-		if err != nil {
-			return sb.String()
-		}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return string(body)
 }
 
 func TestE2E_UpstreamInvalidModel_NonStreaming(t *testing.T) {
@@ -80,7 +77,7 @@ func TestE2E_UpstreamInvalidModel_NonStreaming(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
-	assertErrorBody(t, readAll(t, resp), "invalid_request_error", strings.ReplaceAll(wantInvalidModelMessage, `\"`, `"`))
+	assertErrorBody(t, readAll(t, resp), "invalid_request_error", wantInvalidModelMessage)
 }
 
 func TestE2E_UpstreamInvalidModel_Streaming(t *testing.T) {
@@ -93,7 +90,7 @@ func TestE2E_UpstreamInvalidModel_Streaming(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
-	assertErrorBody(t, readAll(t, resp), "invalid_request_error", strings.ReplaceAll(wantInvalidModelMessage, `\"`, `"`))
+	assertErrorBody(t, readAll(t, resp), "invalid_request_error", wantInvalidModelMessage)
 }
 
 func TestE2E_UpstreamRateLimit_RetryAfter(t *testing.T) {
@@ -128,7 +125,7 @@ func TestE2E_UpstreamInvalidModel_ServerTool(t *testing.T) {
 			if resp.StatusCode != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400", resp.StatusCode)
 			}
-			assertErrorBody(t, readAll(t, resp), "invalid_request_error", strings.ReplaceAll(wantInvalidModelMessage, `\"`, `"`))
+			assertErrorBody(t, readAll(t, resp), "invalid_request_error", wantInvalidModelMessage)
 		})
 	}
 }
@@ -151,7 +148,22 @@ func TestE2E_UpstreamError_AfterStreamStarted(t *testing.T) {
 	if !strings.Contains(got, "event: error") || !strings.Contains(got, `"type":"invalid_request_error"`) {
 		t.Fatalf("want an SSE error event of type invalid_request_error, got: %s", got)
 	}
-	if !strings.Contains(got, wantInvalidModelMessage) {
+	if !strings.Contains(got, strings.ReplaceAll(wantInvalidModelMessage, `"`, `\"`)) {
 		t.Fatalf("SSE error event does not name the model: %s", got)
 	}
+}
+
+func TestE2E_UpstreamTransientExceptionIn200_StaysRetryable(t *testing.T) {
+	srv := newE2EServerWithClient(t, &errorClient{err: &kiroclient.UpstreamError{
+		Status: http.StatusOK, Exception: "ThrottlingException", Message: "Rate exceeded",
+	}})
+	defer srv.Close()
+
+	resp := postMessages(t, srv.URL, `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}],"stream":false}`)
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	assertErrorBody(t, readAll(t, resp), "api_error", "upstream API error")
 }
