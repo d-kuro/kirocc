@@ -206,3 +206,24 @@ Ajuste em relação ao design: o `message` do Kiro também vai para um campo `Me
 | `claude -p --model claude-haiku-4-5` com o `main` (linha de base, porta 3463) | erro só em **186,3 s**: `API Error: 502 upstream API error`; 11 requisições com backoff (1,5 s, 1,7 s, 2,9 s, 4,9 s, 9,5 s, 19,6 s, 35 s, 36,7 s, 36,8 s, 33,8 s) |
 
 Instâncias de teste paradas; binários, logs e diretórios temporários apagados.
+
+### Painel final, rodada 1 (snapshot `d40ec83d0cf8be28`)
+
+| Revisor | Status |
+|---|---|
+| `manuca_spec_correctness` | FAIL |
+| `manuca_security_operations` | FAIL |
+| `manuca_simplicity` | FAIL |
+| `manuca_best_practices` | FAIL |
+| `manuca_clean_code` | PASS |
+| `manuca_overengineering` | PASS |
+| `manuca_complexity` | PASS |
+
+Achado bloqueante comum aos quatro FAIL: `upstreamCallError` só mandava para 502 os status `>= 500`. O `kiroclient` devolve `UpstreamError{Status: 200}` quando o Kiro responde 200 com envelope de exceção (`ThrottlingException`, `InternalServerException`) e as retentativas internas se esgotam; esse erro transitório virava 400 `invalid_request_error`, que o cliente não repete. Viola o critério de sucesso 3 e R5.
+
+Correções (commit `fix(messages): keep non-4xx upstream errors retryable`):
+
+- `isDefinitiveClientError`: só 4xx, exceto 408 e 409, passam pela tradução; o resto fica 502 (`bugfix.md` R5 e tabela do `design.md` atualizados).
+- Testes novos: 200 com `ThrottlingException`, 302, 408 e 409 em `TestUpstreamCallError` (RED confirmado antes da correção); `TestE2E_UpstreamTransientExceptionIn200_StaysRetryable`; truncamento com caracteres multibyte.
+- Sugestões não bloqueantes adotadas: constantes `errTypePermission` e `errTypeRateLimit` no bloco de re-exports; `upstreamMessage` renomeada para `capUpstreamMessage` (sombreava um parâmetro); os dois retornos de 400 unificados; `readAll` com `io.ReadAll`; constante de mensagem sem escape.
+- Sugestões não adotadas, com motivo: validar o formato do `Retry-After` (o valor vem de um header já parseado pelo cliente HTTP do Go, sem CR/LF; fica como melhoria futura); `RetryAfter` dentro de `newUpstreamError` (o design pede só no ramo 429/5xx); `retryAfter` como campo de `streamFinalError` (mudaria uma struct compartilhada sem ganho de comportamento).

@@ -62,8 +62,10 @@ Tabela de tradução (`UpstreamError.Status` e `Reason`):
 | 401 | 401 | `authentication_error` | `upstream authentication failed` |
 | 403 | 403 | `permission_error` | `upstream denied access` |
 | 429 | 429 | `rate_limit_error` | `message` do Kiro, ou `upstream rate limit exceeded` |
-| outros 4xx | 400 | `invalid_request_error` | `message` do Kiro, ou `upstream rejected the request` |
-| 5xx, erro sem `UpstreamError` (rede, timeout) | 502 | `api_error` | `upstream API error` (como hoje) |
+| outros 4xx, exceto 408 e 409 | 400 | `invalid_request_error` | `message` do Kiro, ou `upstream rejected the request` |
+| 5xx, 408, 409, status fora de 4xx (200 com envelope de exceção, 3xx), erro sem `UpstreamError` (rede, timeout) | 502 | `api_error` | `upstream API error` (como hoje) |
+
+Revisão após o painel 1: a primeira versão mandava qualquer status abaixo de 500 para a tabela de 4xx. O `kiroclient` devolve `UpstreamError{Status: 200}` quando o Kiro responde 200 com um envelope de exceção (por exemplo, `ThrottlingException`) e as retentativas internas se esgotam; esse erro transitório virava 400. A função `isDefinitiveClientError` agora restringe a tradução aos 4xx definitivos. 408 e 409 também ficam 502, porque o SDK da Anthropic e o Claude Code os repetem.
 
 - O header devolvido traz `Retry-After` só quando o status é 429 e o Kiro enviou o valor.
 - Mensagem do Kiro: só o campo `message`, limitada a 300 caracteres. Nunca o corpo inteiro, o token ou o profile ARN (R8).

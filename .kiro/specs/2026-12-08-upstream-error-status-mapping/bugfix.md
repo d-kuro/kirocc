@@ -32,7 +32,7 @@ Fazer o kirocc devolver ao cliente o status HTTP e o tipo de erro da API Anthrop
 - **R2.** WHEN o Kiro responde 400 `ValidationException` com outro `reason`, THE SYSTEM SHALL responder 400 `invalid_request_error` com a mensagem do Kiro (`message` do corpo AWS), ou uma mensagem genérica se o corpo não puder ser lido.
 - **R3.** WHEN o Kiro responde 429, THE SYSTEM SHALL responder **429** com tipo `rate_limit_error` e, se o Kiro enviar `Retry-After`, repassar esse header.
 - **R4.** WHEN o Kiro responde 401, THE SYSTEM SHALL responder 401 `authentication_error`; WHEN responde 403, THE SYSTEM SHALL responder 403 `permission_error`.
-- **R5.** WHEN o Kiro responde 5xx, ou a falha é de rede ou timeout, THE SYSTEM SHALL continuar respondendo 502 `api_error`.
+- **R5.** WHEN o Kiro responde 5xx, 408 ou 409, um status fora da faixa 4xx (por exemplo, 200 com envelope de exceção AWS), ou a falha é de rede ou timeout, THE SYSTEM SHALL continuar respondendo 502 `api_error`, que o cliente repete.
 - **R6.** WHEN o erro acontece depois de a resposta SSE já ter começado (headers enviados por keep-alive), THE SYSTEM SHALL enviar o evento SSE `error` com o mesmo `type` da tabela acima, já que o status HTTP não pode mais mudar.
 - **R7.** THE SYSTEM SHALL aplicar a mesma tradução nos três pontos de chamada que respondem ao cliente, listados no estado atual.
 - **R8.** THE SYSTEM SHALL nunca incluir na mensagem enviada ao cliente o token de autenticação, o profile ARN ou o corpo bruto completo do Kiro; só o campo `message` e o `reason`.
