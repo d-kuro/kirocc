@@ -67,6 +67,10 @@ type responseAccumulator struct {
 	LocalStop    bool
 	StopReason   string // StopReasonStopSequence or StopReasonMaxTokens
 	StopSequence string // matched stop sequence value
+	// UpstreamStopReason is the last stopReason Kiro reported in a
+	// metadataEvent (e.g. END_TURN). Diagnostic only; StopReason above is the
+	// adapter-side stop.
+	UpstreamStopReason string
 	// Stop sequence detection.
 	stopSequences  []string
 	stopSeqMaxKeep int    // precomputed max(len(s)-1) across stop sequences
@@ -122,6 +126,12 @@ func (a *responseAccumulator) IsEmptyVisibleEndTurn() bool {
 	}
 	hasReasoning := a.ThinkingBuf.Len() > 0 || len(a.RedactedContents) > 0
 	return hasReasoning && a.TextBuf.Len() == 0 && !a.HasToolUse
+}
+
+// ThinkingFromTags reports whether the reasoning arrived as <thinking> tags in
+// the response text rather than as reasoningContentEvent.
+func (a *responseAccumulator) ThinkingFromTags() bool {
+	return a.suppressReasoningContent
 }
 
 // accumulateThinking applies max_tokens budget to thinking content and writes to ThinkingBuf.

@@ -39,6 +39,8 @@ type Event struct {
 	// invalidStateEvent
 	InvalidStateReason string
 	ErrorMessage       string
+	// metadataEvent stop reason reported by Kiro (e.g. END_TURN)
+	StopReason string
 }
 
 // ErrorText returns the error message, falling back to InvalidStateReason.
@@ -170,6 +172,7 @@ func ParseStream(ctx context.Context, r io.Reader, callback func(Event) bool) er
 
 		case EventMetadata:
 			var m struct {
+				StopReason string `json:"stopReason"`
 				TokenUsage struct {
 					UncachedInputTokens   int `json:"uncachedInputTokens"`
 					OutputTokens          int `json:"outputTokens"`
@@ -188,6 +191,7 @@ func ParseStream(ctx context.Context, r io.Reader, callback func(Event) bool) er
 					OutputTokens:          tu.OutputTokens,
 					TotalTokens:           tu.TotalTokens,
 					InputTokens:           tu.UncachedInputTokens + tu.CacheReadInputTokens,
+					StopReason:            m.StopReason,
 				})
 			} else {
 				slog.Warn("kiro: failed to decode event", "type", eventType, "err", err)

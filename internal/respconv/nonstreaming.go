@@ -90,6 +90,16 @@ func (n *NonStreamingAccumulator) ThinkingLen() int {
 	return n.acc.ThinkingBuf.Len()
 }
 
+// UpstreamStopReason returns the stopReason Kiro reported, or "".
+func (n *NonStreamingAccumulator) UpstreamStopReason() string {
+	return n.acc.UpstreamStopReason
+}
+
+// ThinkingFromTags reports whether the reasoning arrived as <thinking> tags.
+func (n *NonStreamingAccumulator) ThinkingFromTags() bool {
+	return n.acc.ThinkingFromTags()
+}
+
 // RedactedContents returns the redacted reasoning blobs accumulated so far.
 func (n *NonStreamingAccumulator) RedactedContents() []string {
 	return n.acc.RedactedContents

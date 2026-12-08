@@ -453,6 +453,16 @@ func (s *SSEWriter) ThinkingLen() int {
 	return s.acc.ThinkingBuf.Len()
 }
 
+// UpstreamStopReason returns the stopReason Kiro reported, or "".
+func (s *SSEWriter) UpstreamStopReason() string {
+	return s.acc.UpstreamStopReason
+}
+
+// ThinkingFromTags reports whether the reasoning arrived as <thinking> tags.
+func (s *SSEWriter) ThinkingFromTags() bool {
+	return s.acc.ThinkingFromTags()
+}
+
 // HasToolUse reports whether a client-visible tool call was recorded this
 // round. Dropped server-tool calls are excluded, so this answers "does the
 // client still owe us a tool result".

@@ -96,6 +96,19 @@ func TestParseStream_SingleEvents(t *testing.T) {
 			},
 		},
 		{
+			name:      "metadataEvent with stopReason only",
+			eventType: "metadataEvent",
+			payload:   map[string]any{"stopReason": "END_TURN"},
+			check: func(t *testing.T, e Event) {
+				if e.StopReason != "END_TURN" {
+					t.Errorf("StopReason = %q, want END_TURN", e.StopReason)
+				}
+				if e.InputTokens != 0 || e.OutputTokens != 0 {
+					t.Errorf("tokens = %d/%d, want 0/0", e.InputTokens, e.OutputTokens)
+				}
+			},
+		},
+		{
 			name:      "invalidStateEvent",
 			eventType: "invalidStateEvent",
 			payload:   map[string]string{"reason": "MONTHLY_REQUEST_COUNT", "message": "Monthly limit exceeded"},

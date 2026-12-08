@@ -143,6 +143,8 @@ func (s *Service) handleStreamingResponse(ctx context.Context, session *streamSe
 		args := []any{
 			"trace_id", short,
 			"thinking_chars", sw.ThinkingLen(),
+			"thinking_from_tags", sw.ThinkingFromTags(),
+			"upstream_stop_reason", sw.UpstreamStopReason(),
 			"has_tool_use", false,
 			"retry", true,
 		}
@@ -230,6 +232,8 @@ func (s *Service) handleNonStreamingResponse(ctx context.Context, w http.Respons
 		args := []any{
 			"trace_id", short,
 			"thinking_chars", acc.ThinkingLen(),
+			"thinking_from_tags", acc.ThinkingFromTags(),
+			"upstream_stop_reason", acc.UpstreamStopReason(),
 			"has_tool_use", false,
 			"retry", true,
 		}
