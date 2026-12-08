@@ -40,7 +40,7 @@
 
 **Files:**
 - Modify: `internal/kiroproto/eventstream.go` (`Event.StopReason`, ramo `EventMetadata`)
-- Modify: `internal/respconv/accumulator.go`, `streaming.go`, `nonstreaming.go` (`UpstreamStopReason`, `ThinkingFromTags`)
+- Modify: `internal/respconv/accumulator.go`, `event_processor.go`, `streaming.go`, `nonstreaming.go` (`UpstreamStopReason`, `ThinkingFromTags`; o `metadataEvent` é tratado em `event_processor.go`, adicionado à lista durante a execução)
 - Modify: `internal/app/messages/response.go` (log `empty visible end_turn detected`, caminhos streaming e não streaming)
 - Test: `internal/kiroproto/eventstream_test.go`, `internal/respconv/accumulator_test.go` (ou o arquivo de teste existente mais próximo), `internal/server` (teste de log)
 
@@ -174,7 +174,7 @@
 - Snapshot ID: receita de `quality-gates.md` com a terceira linha adaptada para `git diff --no-color --binary main...HEAD`.
 - Revisores: os 7 do `quality-gates.md`.
 - Bloqueia: qualquer `FAIL` ou `BLOCKED`; arquivo fora da lista abaixo.
-- Arquivos previstos: `internal/kiroproto/eventstream.go` e teste, `internal/respconv/accumulator.go`, `streaming.go`, `nonstreaming.go` e testes, `internal/config/config.go` e teste, `cmd/kirocc/main.go` e teste, `internal/server/server.go`, `internal/app/messages/service.go`, `execute.go`, `handler.go`, `servertool.go`, `response.go`, `internal/server/e2e_empty_retry_test.go`, `README.md` e esta pasta.
+- Arquivos previstos: `internal/kiroproto/eventstream.go` e teste, `internal/respconv/accumulator.go`, `event_processor.go`, `streaming.go`, `nonstreaming.go` e `event_accumulator_test.go`, `internal/config/config.go` e teste, `cmd/kirocc/main.go` e teste, `internal/server/server.go`, `internal/app/messages/service.go`, `execute.go`, `handler.go`, `servertool.go`, `response.go`, `internal/server/e2e_empty_retry_test.go`, `README.md` e esta pasta.
 
 ## Git
 
