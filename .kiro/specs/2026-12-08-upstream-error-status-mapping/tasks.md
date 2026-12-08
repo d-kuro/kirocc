@@ -132,10 +132,10 @@ Ajuste em relação ao design: o `message` do Kiro também vai para um campo `Me
 
 ## Checklist
 
-- [ ] T1 detalhes do erro AWS
-- [ ] T2 tradução
-- [ ] T3 pontos de chamada
-- [ ] T4 validação local e docs
+- [x] T1 detalhes do erro AWS (`099279b`)
+- [x] T2 tradução (`858d5d3`)
+- [x] T3 pontos de chamada (`fd7c405`)
+- [x] T4 validação local e docs (`0b2a8ad`)
 - [ ] T5 painel final e PR
 
 ## Execução
@@ -172,4 +172,37 @@ Ajuste em relação ao design: o `message` do Kiro também vai para um campo `Me
 
 ## Evidências
 
-(preenchido durante a execução)
+### Desvios em relação ao design (registrados)
+
+- `UpstreamError` ganhou também `Message` (o `message` do Kiro), preenchido no cliente por `newUpstreamError`, para a camada `messages` não precisar ler o corpo de novo.
+- `upstreamCallError` devolve o `Retry-After` como `string`, não `http.Header`, porque só há um header.
+- `Retry-After` só é escrito no caminho JSON não streaming (`writeUpstreamCallError`). No streaming, o corpo do erro sai com o status certo, sem o header. Limitação prevista no design.
+- R6: o keep-alive só começa depois que o Kiro responde (`streamSession.Start`), então um erro na primeira chamada sempre sai com o status HTTP certo. O caso de SSE já iniciado foi testado pelo loop de server tools (rodada 1 com ToolSearch, rodada 2 com erro): `TestE2E_UpstreamError_AfterStreamStarted`.
+
+### TDD (RED antes de GREEN)
+
+| Task | RED | GREEN |
+|---|---|---|
+| T1 | `ue.RetryAfter undefined`, `ue.Message undefined` (build failed) | `ok internal/kiroclient 24.677s` com `-race` |
+| T2 | `undefined: upstreamCallError` | `ok internal/app/messages 1.017s` com `-race` |
+| T3 | 5 testes `status = 502, want 400/429`; `AfterStreamStarted` também falha contra o `servertool.go` do `main` | 5 testes PASS |
+
+### Gates do projeto (branch `fix/upstream-error-status-mapping`, `0b2a8ad`)
+
+- `go vet ./...`: ok
+- `golangci-lint run ./...` (v2.15.0): `0 issues.`
+- `go mod tidy && git diff --exit-code go.mod go.sum`: sem diff
+- `go fix ./...`: sem diff nos arquivos da branch. Ele sugere uma mudança em `internal/respconv/streaming_test.go` (`strings.Split` para `strings.SplitSeq`), código que veio do PR #131 já no `main`; fora do escopo, revertida e registrada como risco residual (o passo `go fix` do CI já falha no `main` do fork).
+- `CGO_ENABLED=1 CC=clang go test -race ./...`: todos os pacotes `ok` (o gcc não está instalado; clang usado para o race detector)
+
+### Teste ao vivo (porta 3462, API key, serviço da 3456 intocado)
+
+| Caso | Resultado |
+|---|---|
+| `curl` `claude-haiku-4-5` (bloqueado), `stream:false` | `HTTP 400`, `invalid_request_error`, `model "claude-haiku-4-5" is not available for this Kiro account or organization` |
+| `curl` `claude-haiku-4-5`, `stream:true` | `HTTP 400`, mesma mensagem |
+| `curl` `claude-sonnet-5-5` (regressão) | `HTTP 200`, texto `ok` |
+| `claude -p --model claude-haiku-4-5` com a branch | erro mostrado em **6,8 s**: `API Error: 400 model "claude-haiku-4-5" is not available...`; 6 requisições, todas `attempt 1/11` (o debug do Claude Code mostra que ele tenta de novo sem o beta de thinking e sem tools adiadas, e para) |
+| `claude -p --model claude-haiku-4-5` com o `main` (linha de base, porta 3463) | erro só em **186,3 s**: `API Error: 502 upstream API error`; 11 requisições com backoff (1,5 s, 1,7 s, 2,9 s, 4,9 s, 9,5 s, 19,6 s, 35 s, 36,7 s, 36,8 s, 33,8 s) |
+
+Instâncias de teste paradas; binários, logs e diretórios temporários apagados.
