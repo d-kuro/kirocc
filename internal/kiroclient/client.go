@@ -309,12 +309,7 @@ func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string
 					}
 					continue
 				}
-				ue := &UpstreamError{
-					Status:      resp.StatusCode,
-					ContentType: ct,
-					Exception:   exType,
-					Body:        errBody,
-				}
+				ue := newUpstreamError(resp.StatusCode, resp.Header, errBody)
 				c.recordError(ctx, ue)
 				return nil, ue
 			}
@@ -357,23 +352,14 @@ func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string
 				}
 				continue
 			}
-			ue := &UpstreamError{
-				Status:      resp.StatusCode,
-				ContentType: resp.Header.Get("Content-Type"),
-				Exception:   resolveAWSException(errBody, resp.Header),
-				Body:        errBody,
-			}
+			ue := newUpstreamError(resp.StatusCode, resp.Header, errBody)
+			ue.RetryAfter = resp.Header.Get("Retry-After")
 			c.recordError(ctx, ue)
 			return nil, ue
 
 		default:
 			errBody := readLimitedBody(resp.Body, upstreamBodyLimit)
-			ue := &UpstreamError{
-				Status:      resp.StatusCode,
-				ContentType: resp.Header.Get("Content-Type"),
-				Exception:   resolveAWSException(errBody, resp.Header),
-				Body:        errBody,
-			}
+			ue := newUpstreamError(resp.StatusCode, resp.Header, errBody)
 			c.recordError(ctx, ue)
 			return nil, ue
 		}
