@@ -3,6 +3,7 @@ package messages
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -75,6 +76,48 @@ func classifyUpstreamError(isException bool, invalidReason, upstreamMessage stri
 		classification.retryReason = invalidReason
 	}
 	return classification
+}
+
+// maxUpstreamMessageRunes caps the Kiro error message forwarded to the client.
+const maxUpstreamMessageRunes = 300
+
+// upstreamCallError translates an error returned by GenerateAssistantResponse
+// into the error sent to the client, so a definitive Kiro rejection (invalid
+// model, bad request, auth) is not reported as a retryable 502. Only the AWS
+// "message" field is forwarded, never the raw body. The second return value is
+// the Retry-After value to send with a 429, or "".
+func upstreamCallError(err error, requestedModel string) (streamFinalError, string) {
+	ue, ok := errors.AsType[*kiroclient.UpstreamError](err)
+	if !ok || ue.Status >= http.StatusInternalServerError {
+		return newStreamFinalError(http.StatusBadGateway, errTypeAPI, "upstream API error"), ""
+	}
+	switch ue.Status {
+	case http.StatusUnauthorized:
+		return newStreamFinalError(http.StatusUnauthorized, ErrTypeAuthentication, "upstream authentication failed"), ""
+	case http.StatusForbidden:
+		return newStreamFinalError(http.StatusForbidden, httpx.ErrTypePermission, "upstream denied access"), ""
+	case http.StatusTooManyRequests:
+		msg := upstreamMessage(ue.Message, "upstream rate limit exceeded")
+		return newStreamFinalError(http.StatusTooManyRequests, httpx.ErrTypeRateLimit, msg), ue.RetryAfter
+	}
+	if ue.Reason == "INVALID_MODEL_ID" {
+		msg := fmt.Sprintf("model %q is not available for this Kiro account or organization", requestedModel)
+		return newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, msg), ""
+	}
+	msg := upstreamMessage(ue.Message, "upstream rejected the request")
+	return newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, msg), ""
+}
+
+// upstreamMessage returns the Kiro message capped at maxUpstreamMessageRunes,
+// or fallback when Kiro sent none.
+func upstreamMessage(message, fallback string) string {
+	if message == "" {
+		return fallback
+	}
+	if runes := []rune(message); len(runes) > maxUpstreamMessageRunes {
+		return string(runes[:maxUpstreamMessageRunes])
+	}
+	return message
 }
 
 // logUpstreamError logs a "kiro api error" with structured attributes when the
