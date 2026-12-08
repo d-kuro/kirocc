@@ -95,7 +95,7 @@ func (o *serverToolOrchestrator) emptyDiag(short string, thinkingChars int, from
 		"thinking_from_tags", fromTags,
 		"upstream_stop_reason", stopReason,
 		"attempt", o.attempt,
-		"model", o.req.Model,
+		"model", o.buildOpts.ModelID,
 		"effort", o.buildOpts.Effort,
 	}
 }

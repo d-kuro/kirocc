@@ -215,7 +215,7 @@ func (s *Service) runServerToolsWithRetry(ctx context.Context, w http.ResponseWr
 	}
 	slog.WarnContext(ctx, "retrying server tool loop after empty visible end_turn", "trace_id", short)
 	if err := s.emptyRetry.wait(ctx); err != nil {
-		s.emptyRetry.logOutcome(ctx, short, orch.req.Model, orch.buildOpts.Effort, emptyRetryCanceled)
+		s.emptyRetry.logOutcome(ctx, short, orch.buildOpts.ModelID, orch.buildOpts.Effort, emptyRetryCanceled)
 		return // client went away during the retry delay
 	}
 	orch.retryNudge = s.emptyRetry.nudges()
@@ -227,7 +227,7 @@ func (s *Service) runServerToolsWithRetry(ctx context.Context, w http.ResponseWr
 	}
 	r2 := orch.run(ctx, w, session)
 	failed := (session != nil && session.WroteFinalError()) || (rec != nil && rec.failed())
-	s.emptyRetry.logOutcome(ctx, short, orch.req.Model, orch.buildOpts.Effort, retryOutcome(ctx, r2, failed))
+	s.emptyRetry.logOutcome(ctx, short, orch.buildOpts.ModelID, orch.buildOpts.Effort, retryOutcome(ctx, r2, failed))
 	if r2 == retryReasonEmptyVisibleEndTurn {
 		slog.ErrorContext(ctx, "server tool retry also returned empty visible end_turn", "trace_id", short)
 		if session != nil {

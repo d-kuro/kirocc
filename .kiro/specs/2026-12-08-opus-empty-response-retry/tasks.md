@@ -270,3 +270,19 @@ Sugestões não adotadas: tipo nomeado para os modos (os vizinhos usam primitivo
 Achado bloqueante: o resultado do retry sem streaming (`statusRecorder`) não tinha teste, e todos os testes de resultado usavam `"stream":true`. Correção: `TestE2E_EmptyRetry_NonStreamingOutcome` (caminho normal e server tools; `recovered`, erro HTTP e erro de stream). Verificação por mutação: com o `statusRecorder` desligado nos dois caminhos, os 4 casos `failed` falham.
 
 Sugestões adotadas: `statusRecorder.Unwrap()`; teste de cancelamento determinístico (cancela quando o servidor fecha o corpo da primeira tentativa; 0 falhas em 20 execuções com `-race`).
+
+### Painel final, rodada 3 (snapshot `cefb180048c8a890`)
+
+| Revisor | Status |
+|---|---|
+| `manuca_spec_correctness` | PASS |
+| `manuca_security_operations` | PASS |
+| `manuca_clean_code` | PASS |
+| `manuca_simplicity` | PASS |
+| `manuca_overengineering` | PASS |
+| `manuca_complexity` | PASS |
+| `manuca_best_practices` | FAIL |
+
+Achado bloqueante: no loop de server tools o atributo `model` dos logs de detecção e de resultado usava o modelo pedido pelo cliente (`claude-opus-5-5`), enquanto o caminho normal e os logs existentes (`logRequest`, captura) usam o modelo resolvido do Kiro (`claude-opus-5.5`). A mesma métrica ficaria dividida em dois nomes. Correção: os dois logs do loop usam `buildOpts.ModelID`. Testes: `TestE2E_EmptyRetry_ServerToolDetectionLogsDiagnostics` e `TestE2E_EmptyRetry_ServerTool/delayed_waits_and_recovers` passam a exigir `"model":"claude-opus-5.5"` (RED confirmado antes da correção).
+
+Correção de texto desta spec: o log de detecção traz `attempt`, `model` e `effort`, e o de resultado traz `effort` (não `thinking`); `retryNudge` é `bool`. As notas anteriores que dizem o contrário foram superadas pela rodada 1.

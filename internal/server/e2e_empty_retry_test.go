@@ -355,8 +355,12 @@ func TestE2E_EmptyRetry_ServerTool(t *testing.T) {
 		if strings.Contains(calls[1].content, "system-reminder") {
 			t.Errorf("delayed retry carries the nudge: %q", calls[1].content)
 		}
-		if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"recovered"`) || !strings.Contains(line, `"retry_mode":"delayed"`) {
+		line := outcomeLog(t, logs.String())
+		if !strings.Contains(line, `"outcome":"recovered"`) || !strings.Contains(line, `"retry_mode":"delayed"`) {
 			t.Errorf("outcome log = %s, want recovered with mode delayed", line)
+		}
+		if !strings.Contains(line, `"model":"claude-opus-5.5"`) {
+			t.Errorf("outcome log = %s, want the resolved Kiro model", line)
 		}
 	})
 
@@ -489,7 +493,7 @@ func TestE2E_EmptyRetry_ServerToolDetectionLogsDiagnostics(t *testing.T) {
 			break
 		}
 	}
-	for _, want := range []string{`"upstream_stop_reason":"END_TURN"`, `"thinking_from_tags":false`, `"thinking_chars":16`, `"attempt":1`, `"model":"claude-opus-5-5"`} {
+	for _, want := range []string{`"upstream_stop_reason":"END_TURN"`, `"thinking_from_tags":false`, `"thinking_chars":16`, `"attempt":1`, `"model":"claude-opus-5.5"`} {
 		if !strings.Contains(detected, want) {
 			t.Errorf("server-tool detection log lacks %s: %s", want, detected)
 		}
