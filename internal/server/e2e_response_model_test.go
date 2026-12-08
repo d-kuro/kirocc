@@ -103,6 +103,12 @@ func TestE2E_ResponseModel_NonStreaming(t *testing.T) {
 			wantUpstream: "claude-sonnet-5.5",
 		},
 		{
+			name:         "haiku-5-5 always-1M gets [1m] suffix in response",
+			requestModel: "claude-haiku-5-5",
+			wantResponse: "claude-haiku-5-5[1m]",
+			wantUpstream: "claude-haiku-5.5",
+		},
+		{
 			name:         "fable-5-1[1m] exact-match preserved verbatim",
 			requestModel: "claude-fable-5-1[1m]",
 			wantResponse: "claude-fable-5-1[1m]",
