@@ -36,10 +36,11 @@ func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, sess
 	apiResp, err := s.client.GenerateAssistantResponse(ctx, inv.creds.AccessToken, inv.payload, inv.creds.Region)
 	if err != nil {
 		logUpstreamError(ctx, short, err)
+		final, retryAfter := upstreamCallError(err, inv.req.Model)
 		if session != nil {
-			_ = session.WriteFinalError(newStreamFinalError(http.StatusBadGateway, errTypeAPI, "upstream API error"), nil)
+			_ = session.WriteFinalError(final, nil)
 		} else {
-			httpx.WriteError(w, http.StatusBadGateway, errTypeAPI, "upstream API error")
+			writeUpstreamCallError(w, final, retryAfter)
 		}
 		return ""
 	}
