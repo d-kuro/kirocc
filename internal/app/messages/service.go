@@ -3,6 +3,7 @@ package messages
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/d-kuro/kirocc/internal/auth"
@@ -33,7 +34,8 @@ type Service struct {
 }
 
 // emptyRetryPolicy decides how a thinking-only (empty visible) response is
-// retried. The zero value is the immediate mode.
+// retried. mode is always set (WithEmptyRetry normalizes an empty mode to
+// immediate).
 type emptyRetryPolicy struct {
 	mode  string
 	delay time.Duration
@@ -43,27 +45,45 @@ type emptyRetryPolicy struct {
 // retried turn asks the model for a visible reply.
 const emptyRetryNudge = "<system-reminder>Your previous reply to this message ended without any visible text or tool call. Reply now: write your answer to the user as text, or call the next tool.</system-reminder>"
 
-// prepare readies payload for the retry of an empty response. Immediate mode
-// clears the conversation ID and retries at once. Delayed and nudge modes keep
-// the conversation ID and wait p.delay first, as a client re-send does; nudge
-// also appends emptyRetryNudge. Returns ctx.Err() if ctx ends during the wait.
+// Outcomes logged for the retry of an empty response.
+const (
+	emptyRetryRecovered = "recovered"
+	emptyRetryFailed    = "failed"
+	emptyRetryCanceled  = "canceled"
+)
+
+// keepsConversation reports whether the retry waits and keeps the conversation
+// ID, as a client re-send does, instead of retrying at once on a fresh one.
+func (p emptyRetryPolicy) keepsConversation() bool {
+	return p.mode == config.EmptyRetryDelayed || p.mode == config.EmptyRetryNudge
+}
+
+// nudges reports whether the retried attempt carries emptyRetryNudge.
+func (p emptyRetryPolicy) nudges() bool {
+	return p.mode == config.EmptyRetryNudge
+}
+
+// prepare readies payload for the retry of an empty response: immediate mode
+// clears the conversation ID; delayed and nudge wait first and keep it, and
+// nudge also appends emptyRetryNudge. Returns ctx.Err() if ctx ends during the
+// wait.
 func (p emptyRetryPolicy) prepare(ctx context.Context, payload *kiroproto.Payload) error {
-	if p.mode != config.EmptyRetryDelayed && p.mode != config.EmptyRetryNudge {
+	if !p.keepsConversation() {
 		payload.ConversationState.ConversationID = ""
 		return nil
 	}
 	if err := p.wait(ctx); err != nil {
 		return err
 	}
-	if p.mode == config.EmptyRetryNudge {
+	if p.nudges() {
 		appendNudge(&payload.ConversationState.CurrentMessage.UserInputMessage)
 	}
 	return nil
 }
 
-// wait blocks for p.delay or until ctx ends.
+// wait blocks for p.delay or until ctx ends. Immediate mode never waits.
 func (p emptyRetryPolicy) wait(ctx context.Context) error {
-	if p.delay <= 0 {
+	if !p.keepsConversation() || p.delay <= 0 {
 		return ctx.Err()
 	}
 	timer := time.NewTimer(p.delay)
@@ -85,29 +105,65 @@ func appendNudge(msg *kiroproto.UserInputMessage) {
 	msg.Content += "\n\n" + emptyRetryNudge
 }
 
-// modeName returns the effective retry mode for logs.
-func (p emptyRetryPolicy) modeName() string {
-	if p.mode == "" {
-		return config.EmptyRetryImmediate
-	}
-	return p.mode
-}
-
-// logOutcome records whether the retry of an empty response produced a usable
-// reply, so retry modes can be compared on real traffic.
-func (p emptyRetryPolicy) logOutcome(ctx context.Context, short, model string, thinking, recovered bool) {
-	outcome := "failed"
-	if recovered {
-		outcome = "recovered"
-	}
-	slog.InfoContext(ctx, "empty response retry outcome",
+// logOutcome records how the retry of an empty response ended, so retry modes
+// can be compared on real traffic.
+func (p emptyRetryPolicy) logOutcome(ctx context.Context, short, model, effort, outcome string) {
+	args := []any{
 		"trace_id", short,
 		"outcome", outcome,
-		"retry_mode", p.modeName(),
-		"delay", p.delay,
+		"retry_mode", p.mode,
 		"model", model,
-		"thinking", thinking,
-	)
+		"effort", effort,
+	}
+	if p.keepsConversation() {
+		args = append(args, "delay", p.delay.String())
+	}
+	slog.InfoContext(ctx, "empty response retry outcome", args...)
+}
+
+// retryOutcome classifies the second attempt of an empty-response retry.
+// reason is what the attempt returned; failed reports whether an error
+// response was already written to the client.
+func retryOutcome(ctx context.Context, reason string, failed bool) string {
+	switch {
+	case ctx.Err() != nil:
+		return emptyRetryCanceled
+	case reason != "" || failed:
+		return emptyRetryFailed
+	default:
+		return emptyRetryRecovered
+	}
+}
+
+// statusRecorder remembers the status written through a non-streaming
+// ResponseWriter, so a retry can tell an error reply from a normal one.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// failed reports whether the attempt answered the client with an error.
+func (r *statusRecorder) failed() bool {
+	return r.status >= http.StatusBadRequest
+}
+
+// effortOf returns the reasoning effort sent in payload, or "".
+func effortOf(payload *kiroproto.Payload) string {
+	f := payload.AdditionalModelRequestFields
+	switch {
+	case f == nil:
+		return ""
+	case f.OutputConfig != nil:
+		return f.OutputConfig.Effort
+	case f.Reasoning != nil:
+		return f.Reasoning.Effort
+	}
+	return ""
 }
 
 // Option configures a Service.
@@ -139,6 +195,9 @@ func WithKeepAliveInterval(interval time.Duration) Option {
 // config.EmptyRetryImmediate (default), EmptyRetryDelayed or EmptyRetryNudge,
 // with delay applied before the retry in the last two modes.
 func WithEmptyRetry(mode string, delay time.Duration) Option {
+	if mode == "" {
+		mode = config.EmptyRetryImmediate
+	}
 	return func(s *Service) { s.emptyRetry = emptyRetryPolicy{mode: mode, delay: delay} }
 }
 
@@ -154,6 +213,7 @@ func New(authMgr TokenGetter, client kiroclient.Client, opts ...Option) *Service
 		auth:           authMgr,
 		client:         client,
 		maxRequestBody: config.DefaultMaxRequestBody,
+		emptyRetry:     emptyRetryPolicy{mode: config.EmptyRetryImmediate},
 	}
 	for _, opt := range opts {
 		opt(s)

@@ -174,7 +174,7 @@
 - Snapshot ID: receita de `quality-gates.md` com a terceira linha adaptada para `git diff --no-color --binary main...HEAD`.
 - Revisores: os 7 do `quality-gates.md`.
 - Bloqueia: qualquer `FAIL` ou `BLOCKED`; arquivo fora da lista abaixo.
-- Arquivos previstos: `internal/kiroproto/eventstream.go` e teste, `internal/respconv/accumulator.go`, `event_processor.go`, `streaming.go`, `nonstreaming.go` e `event_accumulator_test.go`, `internal/config/config.go` e teste, `cmd/kirocc/main.go` e teste, `internal/server/server.go`, `internal/app/messages/service.go`, `execute.go`, `handler.go`, `servertool.go`, `response.go`, `internal/server/e2e_empty_retry_test.go`, `README.md` e esta pasta.
+- Arquivos previstos: `internal/kiroproto/eventstream.go` e teste, `internal/respconv/accumulator.go`, `event_processor.go`, `streaming.go`, `nonstreaming.go` e `event_accumulator_test.go`, `internal/config/config.go` e teste, `cmd/kirocc/main.go` e teste, `internal/server/server.go`, `internal/app/messages/service.go`, `execute.go`, `handler.go`, `servertool.go`, `response.go`, `stream_session.go`, `capture.go` (os dois últimos adicionados após o painel 1), `internal/server/e2e_empty_retry_test.go`, `README.md` e esta pasta.
 
 ## Git
 
@@ -199,7 +199,7 @@
 
 - R2: `thinking_from_tags` e `upstream_stop_reason` vão no log `empty visible end_turn detected`; `model`, `thinking`, `retry_mode` e `delay` vão no log novo `empty response retry outcome`, porque só `executeRetry` e `runServerToolsWithRetry` conhecem o modo. O número da tentativa já existe no log de captura (`attempt`) em `-debug`.
 - `emptyRetryPolicy`, `emptyRetryNudge`, `prepare`, `wait`, `appendNudge` e `logOutcome` ficam em `internal/app/messages/service.go` (arquivo previsto), não num arquivo novo.
-- Nova constante `reasonUpstreamCallFailed` (`response.go`): `callAndHandle` e o loop de server tools devolvem esse motivo quando a própria chamada ao Kiro falha e o erro já foi escrito. Sem isso, o log de resultado registraria `recovered` para uma segunda tentativa que terminou em erro HTTP. É terminal e nunca dispara retry (comportamento igual ao anterior, que devolvia `""`).
+- (Substituído após o painel 1) A primeira versão usava uma constante `reasonUpstreamCallFailed` para distinguir falha de recuperação. Ela cobria só a falha HTTP; foi removida e trocada pelo sinal abaixo.
 - Loop de server tools no modo `immediate`: mantém o comportamento atual (repete na hora, sem zerar o `conversationId`, porque o orquestrador reconstrói o payload). Só `delayed` e `nudge` mudam algo nesse caminho.
 - No log do loop de server tools, `thinking` é `true` quando há effort resolvido (`buildOpts.Effort != ""`), porque o orquestrador não guarda o booleano de thinking.
 
@@ -229,3 +229,28 @@
 Respostas vazias reais não podem ser provocadas sob demanda (cerca de 5% das requisições do Opus com raciocínio, sem padrão conhecido). O comportamento de cada modo diante de uma resposta vazia está coberto pelos testes de servidor; a comparação de taxas (R9) é feita depois do merge, em uso real.
 
 Instâncias paradas; binário, logs e diretórios temporários apagados.
+
+### Painel final, rodada 1 (snapshot `20295e40ac323d9e`)
+
+A primeira tentativa foi interrompida pela queda da sessão (os 7 revisores terminaram sem parecer) e foi repetida uma vez, com contexto limpo, sobre o mesmo snapshot.
+
+| Revisor | Status |
+|---|---|
+| `manuca_spec_correctness` | FAIL |
+| `manuca_security_operations` | FAIL |
+| `manuca_simplicity` | FAIL |
+| `manuca_best_practices` | FAIL |
+| `manuca_clean_code` | PASS |
+| `manuca_overengineering` | PASS |
+| `manuca_complexity` | PASS |
+
+Achados bloqueantes e correções:
+
+1. **`immediate` esperava 1 s no loop de server tools** (4 revisores). `runServerToolsWithRetry` chamava `wait` sem checar o modo. Correção: `wait` só espera em `delayed`/`nudge` (`keepsConversation()`), e o handler usa `nudges()`; a decisão de modo fica toda em `emptyRetryPolicy`. Testes: `TestE2E_EmptyRetry_Modes/immediate` agora roda com espera de 300 ms e exige que ela seja ignorada; novo `TestE2E_EmptyRetry_ServerToolImmediateDoesNotWait`.
+2. **`outcome=recovered` em retries que terminaram em erro** (corretude). `callAndHandle` e `orch.run` devolvem `""` também depois de escrever um erro final. Correção: o resultado vem de `retryOutcome`, que usa `streamSession.WroteFinalError()` (streaming) ou um `statusRecorder` (não streaming) e marca `canceled` quando o contexto termina; `reasonUpstreamCallFailed` foi removida. Teste: `TestE2E_EmptyRetry_FailedWhenRetryEndsInStreamError` (caminho normal e server tools).
+3. **R2 incompleto** (corretude). O log `empty visible end_turn detected` passa a ter `attempt`, `model` e `effort`; o log do loop de server tools ganha `thinking_chars`, `thinking_from_tags`, `upstream_stop_reason`, `attempt`, `model` e `effort` (`serverToolOrchestrator.emptyDiag`). O log de resultado troca `thinking` por `effort` e só mostra `delay` nos modos que esperam. Testes: `TestE2E_EmptyVisibleEndTurn_LogsDiagnostics` e `TestE2E_EmptyRetry_ServerToolDetectionLogsDiagnostics`.
+4. **`stopReason` fora da captura de debug (R3)** (corretude). `upstreamCapturedEvent` ganha `stop_reason`. Teste: `TestE2E_EmptyVisibleEndTurn_LogsDiagnostics` exige `"stop_reason":"END_TURN"` na captura.
+
+Sugestões adotadas: modo vazio normalizado para `immediate` em `WithEmptyRetry` e em `messages.New` (removido `modeName`); variável local renomeada para `isEmptyRetry`; comentários de `callAndHandle` e `executeWithRetry` atualizados; resultado `canceled` quando o cliente desiste durante a espera; teste de cancelamento mais curto e sem `sleep` fixo (espera o handler terminar com `srv.Close()`).
+
+Sugestões não adotadas: tipo nomeado para os modos (os vizinhos usam primitivos); extrair o `if session != nil` de erro final em helper (código pré-existente, fora do escopo); realinhar a tabela inteira do README.

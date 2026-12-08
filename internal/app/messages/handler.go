@@ -10,7 +10,6 @@ import (
 	"github.com/d-kuro/kirocc/internal/advisor"
 	"github.com/d-kuro/kirocc/internal/anthropic"
 	"github.com/d-kuro/kirocc/internal/auth"
-	"github.com/d-kuro/kirocc/internal/config"
 	"github.com/d-kuro/kirocc/internal/httpx"
 	"github.com/d-kuro/kirocc/internal/logging"
 	"github.com/d-kuro/kirocc/internal/models"
@@ -180,6 +179,7 @@ func (s *Service) runServerTools(ctx context.Context, w http.ResponseWriter, req
 		dropNames = append(dropNames, websearch.KiroToolName)
 	}
 	orch := &serverToolOrchestrator{
+		attempt: 1,
 		service: s,
 		tsCtx:   tsCtx,
 		advCtx:  advCtx,
@@ -215,13 +215,19 @@ func (s *Service) runServerToolsWithRetry(ctx context.Context, w http.ResponseWr
 	}
 	slog.WarnContext(ctx, "retrying server tool loop after empty visible end_turn", "trace_id", short)
 	if err := s.emptyRetry.wait(ctx); err != nil {
+		s.emptyRetry.logOutcome(ctx, short, orch.req.Model, orch.buildOpts.Effort, emptyRetryCanceled)
 		return // client went away during the retry delay
 	}
-	if s.emptyRetry.mode == config.EmptyRetryNudge {
-		orch.retryNudge = true
+	orch.retryNudge = s.emptyRetry.nudges()
+	orch.attempt = 2
+	var rec *statusRecorder
+	if session == nil {
+		rec = &statusRecorder{ResponseWriter: w}
+		w = rec
 	}
 	r2 := orch.run(ctx, w, session)
-	s.emptyRetry.logOutcome(ctx, short, orch.req.Model, orch.buildOpts.Effort != "", r2 == "")
+	failed := (session != nil && session.WroteFinalError()) || (rec != nil && rec.failed())
+	s.emptyRetry.logOutcome(ctx, short, orch.req.Model, orch.buildOpts.Effort, retryOutcome(ctx, r2, failed))
 	if r2 == retryReasonEmptyVisibleEndTurn {
 		slog.ErrorContext(ctx, "server tool retry also returned empty visible end_turn", "trace_id", short)
 		if session != nil {

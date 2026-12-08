@@ -59,6 +59,14 @@ func TestE2E_EmptyVisibleEndTurn_LogsDiagnostics(t *testing.T) {
 			if strings.Contains(detected, "secret plan text") {
 				t.Errorf("log leaks reasoning content: %s", detected)
 			}
+			for _, want := range []string{`"attempt":1`, `"model":"claude-opus-5.5"`, `"effort":`} {
+				if !strings.Contains(detected, want) {
+					t.Errorf("log lacks %s: %s", want, detected)
+				}
+			}
+			if !strings.Contains(logs.String(), `"stop_reason":"END_TURN"`) {
+				t.Errorf("debug capture lacks stop_reason: %s", logs.String())
+			}
 		})
 	}
 }
@@ -136,7 +144,7 @@ func TestE2E_EmptyRetry_Modes(t *testing.T) {
 		wantConv  string
 		wantNudge bool
 	}{
-		{mode: "immediate", wantConv: ""},
+		{mode: "immediate", delay: 300 * time.Millisecond, wantConv: ""},
 		{mode: "delayed", delay: 30 * time.Millisecond, wantConv: "test-session"},
 		{mode: "nudge", delay: 30 * time.Millisecond, wantConv: "test-session", wantNudge: true},
 	}
@@ -167,7 +175,11 @@ func TestE2E_EmptyRetry_Modes(t *testing.T) {
 			if got := strings.HasSuffix(calls[1].content, wantEmptyRetryNudge); got != tt.wantNudge {
 				t.Errorf("retry content = %q, nudge = %v, want %v", calls[1].content, got, tt.wantNudge)
 			}
-			if gap := calls[1].at.Sub(calls[0].at); gap < tt.delay {
+			gap := calls[1].at.Sub(calls[0].at)
+			if tt.mode == "immediate" && gap >= tt.delay {
+				t.Errorf("immediate retry after %v, want no wait (delay %v must be ignored)", gap, tt.delay)
+			}
+			if tt.mode != "immediate" && gap < tt.delay {
 				t.Errorf("retry after %v, want at least %v", gap, tt.delay)
 			}
 			line := outcomeLog(t, logs.String())
@@ -254,11 +266,12 @@ func TestE2E_EmptyRetry_InvalidStateKeepsClearingConversation(t *testing.T) {
 }
 
 func TestE2E_EmptyRetry_CancelDuringDelay(t *testing.T) {
+	logs := setupCaptureTest(t)
 	client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, textReply}}
-	srv := newEmptyRetryServer(t, client, "delayed", time.Second)
+	srv := newEmptyRetryServer(t, client, "delayed", 400*time.Millisecond)
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/messages", strings.NewReader(simpleRequest))
 	if err != nil {
@@ -271,9 +284,12 @@ func TestE2E_EmptyRetry_CancelDuringDelay(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 
-	time.Sleep(1200 * time.Millisecond)
+	srv.Close() // waits for the handler to return, so its logs are complete
 	if calls := client.recorded(); len(calls) != 1 {
 		t.Fatalf("calls = %d, want 1 (no retry after the client went away)", len(calls))
+	}
+	if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"canceled"`) {
+		t.Errorf("outcome log = %s, want canceled", line)
 	}
 }
 
@@ -379,5 +395,83 @@ func TestE2E_EmptyRetry_ServerToolUpstreamErrorIsFailed(t *testing.T) {
 
 	if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"failed"`) {
 		t.Errorf("outcome log = %s, want failed", line)
+	}
+}
+
+var nonRetryableInvalidState = eventsResponse("invalidStateEvent", mustJSON(map[string]string{
+	"reason": "MONTHLY_REQUEST_COUNT", "message": "Monthly limit exceeded",
+}))
+
+func TestE2E_EmptyRetry_FailedWhenRetryEndsInStreamError(t *testing.T) {
+	for _, req := range []struct{ name, body string }{
+		{"normal path", simpleRequest},
+		{"server-tool loop", toolSearchRequest},
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			logs := setupCaptureTest(t)
+			client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, nonRetryableInvalidState}}
+			srv := newEmptyRetryServer(t, client, "delayed", 0)
+			defer srv.Close()
+
+			resp := postMessages(t, srv.URL, req.body)
+			_ = readAll(t, resp)
+			_ = resp.Body.Close()
+
+			if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"failed"`) {
+				t.Errorf("outcome log = %s, want failed (the retry ended in an error)", line)
+			}
+		})
+	}
+}
+
+func TestE2E_EmptyRetry_ServerToolImmediateDoesNotWait(t *testing.T) {
+	client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, textReply}}
+	srv := newEmptyRetryServer(t, client, "immediate", 300*time.Millisecond)
+	defer srv.Close()
+
+	resp := postMessages(t, srv.URL, toolSearchRequest)
+	_ = readAll(t, resp)
+	_ = resp.Body.Close()
+
+	calls := client.recorded()
+	if len(calls) != 2 {
+		t.Fatalf("calls = %d, want 2", len(calls))
+	}
+	if gap := calls[1].at.Sub(calls[0].at); gap >= 300*time.Millisecond {
+		t.Errorf("immediate retry after %v, want no wait", gap)
+	}
+	if strings.Contains(calls[1].content, "system-reminder") {
+		t.Errorf("immediate retry carries the nudge: %q", calls[1].content)
+	}
+}
+
+func TestE2E_EmptyRetry_ServerToolDetectionLogsDiagnostics(t *testing.T) {
+	logs := setupCaptureTest(t)
+	withStop := eventsResponse(
+		"reasoningContentEvent", mustJSON(map[string]string{"text": "secret plan text"}),
+		"metadataEvent", mustJSON(map[string]string{"stopReason": "END_TURN"}),
+	)
+	client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){withStop, textReply}}
+	srv := newEmptyRetryServer(t, client, "immediate", 0)
+	defer srv.Close()
+
+	resp := postMessages(t, srv.URL, toolSearchRequest)
+	_ = readAll(t, resp)
+	_ = resp.Body.Close()
+
+	var detected string
+	for line := range strings.SplitSeq(logs.String(), "\n") {
+		if strings.Contains(line, "empty visible end_turn detected in server tool loop") {
+			detected = line
+			break
+		}
+	}
+	for _, want := range []string{`"upstream_stop_reason":"END_TURN"`, `"thinking_from_tags":false`, `"thinking_chars":16`, `"attempt":1`, `"model":"claude-opus-5-5"`} {
+		if !strings.Contains(detected, want) {
+			t.Errorf("server-tool detection log lacks %s: %s", want, detected)
+		}
+	}
+	if strings.Contains(detected, "secret plan text") {
+		t.Errorf("log leaks reasoning content: %s", detected)
 	}
 }

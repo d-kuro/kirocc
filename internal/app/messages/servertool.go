@@ -81,6 +81,23 @@ type serverToolOrchestrator struct {
 	// retryNudge makes the next built payload carry emptyRetryNudge. Set by
 	// the nudge retry mode and cleared once used.
 	retryNudge bool
+	// attempt is 1 for the first run of the loop and 2 for the empty-response
+	// retry; it is only logged.
+	attempt int
+}
+
+// emptyDiag returns the log attributes for an empty visible end_turn in the
+// server-tool loop. It carries no reasoning or prompt content.
+func (o *serverToolOrchestrator) emptyDiag(short string, thinkingChars int, fromTags bool, stopReason string) []any {
+	return []any{
+		"trace_id", short,
+		"thinking_chars", thinkingChars,
+		"thinking_from_tags", fromTags,
+		"upstream_stop_reason", stopReason,
+		"attempt", o.attempt,
+		"model", o.req.Model,
+		"effort", o.buildOpts.Effort,
+	}
 }
 
 // dropToolNames returns the synthetic Kiro tool names the orchestrator
@@ -159,7 +176,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			_ = session.WriteFinalError(final, func() error {
 				return sw.WriteError(errTypeAPI, "upstream API error")
 			})
-			return reasonUpstreamCallFailed
+			return ""
 		}
 		session.Start()
 
@@ -281,7 +298,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			// Detect empty visible end_turn (thinking-only response) and signal retry.
 			if !localStop && sw.IsEmptyVisibleEndTurn() && !session.IsPromoted() {
 				session.Discard()
-				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", "trace_id", short)
+				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", o.emptyDiag(short, sw.ThinkingLen(), sw.ThinkingFromTags(), sw.UpstreamStopReason())...)
 				if credits, ok := totals.creditsWith(sw.Credits()); ok {
 					logAbortedAttemptCredits(ctx, short, credits, retryReasonEmptyVisibleEndTurn)
 				}
@@ -431,7 +448,7 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 		if err != nil {
 			logUpstreamError(ctx, short, err, "round", round+1)
 			httpx.WriteError(w, http.StatusBadGateway, errTypeAPI, "upstream API error")
-			return reasonUpstreamCallFailed
+			return ""
 		}
 
 		acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, o.req.StopSequences, o.req.MaxTokens, 0)
@@ -479,7 +496,7 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 		if interceptedName == "" {
 			// Detect empty visible end_turn (thinking-only response) and signal retry.
 			if acc.IsEmptyVisibleEndTurn() {
-				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", "trace_id", short)
+				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", o.emptyDiag(short, acc.ThinkingLen(), acc.ThinkingFromTags(), acc.UpstreamStopReason())...)
 				if totals.hasCredits {
 					logAbortedAttemptCredits(ctx, short, totals.credits, retryReasonEmptyVisibleEndTurn)
 				}

@@ -159,6 +159,14 @@ func (s *streamSession) WriteKeepAlive() error {
 	return s.flushSocketLocked()
 }
 
+// WroteFinalError reports whether WriteFinalError has finalized the response,
+// i.e. the client received an error instead of a normal reply.
+func (s *streamSession) WroteFinalError() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finalized
+}
+
 // WriteFinalError applies the committed × promoted decision table. The
 // callback is used only for a promoted semantic stream so SSEWriter can close
 // its active content block before emitting the error event.
