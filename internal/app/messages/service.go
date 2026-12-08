@@ -2,11 +2,13 @@ package messages
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/d-kuro/kirocc/internal/auth"
 	"github.com/d-kuro/kirocc/internal/config"
 	"github.com/d-kuro/kirocc/internal/kiroclient"
+	"github.com/d-kuro/kirocc/internal/kiroproto"
 	"github.com/d-kuro/kirocc/internal/websearch"
 )
 
@@ -35,6 +37,77 @@ type Service struct {
 type emptyRetryPolicy struct {
 	mode  string
 	delay time.Duration
+}
+
+// emptyRetryNudge is appended to the current message in nudge mode, so the
+// retried turn asks the model for a visible reply.
+const emptyRetryNudge = "<system-reminder>Your previous reply to this message ended without any visible text or tool call. Reply now: write your answer to the user as text, or call the next tool.</system-reminder>"
+
+// prepare readies payload for the retry of an empty response. Immediate mode
+// clears the conversation ID and retries at once. Delayed and nudge modes keep
+// the conversation ID and wait p.delay first, as a client re-send does; nudge
+// also appends emptyRetryNudge. Returns ctx.Err() if ctx ends during the wait.
+func (p emptyRetryPolicy) prepare(ctx context.Context, payload *kiroproto.Payload) error {
+	if p.mode != config.EmptyRetryDelayed && p.mode != config.EmptyRetryNudge {
+		payload.ConversationState.ConversationID = ""
+		return nil
+	}
+	if err := p.wait(ctx); err != nil {
+		return err
+	}
+	if p.mode == config.EmptyRetryNudge {
+		appendNudge(&payload.ConversationState.CurrentMessage.UserInputMessage)
+	}
+	return nil
+}
+
+// wait blocks for p.delay or until ctx ends.
+func (p emptyRetryPolicy) wait(ctx context.Context) error {
+	if p.delay <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(p.delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// appendNudge adds emptyRetryNudge to the end of msg's content.
+func appendNudge(msg *kiroproto.UserInputMessage) {
+	if msg.Content == "" {
+		msg.Content = emptyRetryNudge
+		return
+	}
+	msg.Content += "\n\n" + emptyRetryNudge
+}
+
+// modeName returns the effective retry mode for logs.
+func (p emptyRetryPolicy) modeName() string {
+	if p.mode == "" {
+		return config.EmptyRetryImmediate
+	}
+	return p.mode
+}
+
+// logOutcome records whether the retry of an empty response produced a usable
+// reply, so retry modes can be compared on real traffic.
+func (p emptyRetryPolicy) logOutcome(ctx context.Context, short, model string, thinking, recovered bool) {
+	outcome := "failed"
+	if recovered {
+		outcome = "recovered"
+	}
+	slog.InfoContext(ctx, "empty response retry outcome",
+		"trace_id", short,
+		"outcome", outcome,
+		"retry_mode", p.modeName(),
+		"delay", p.delay,
+		"model", model,
+		"thinking", thinking,
+	)
 }
 
 // Option configures a Service.

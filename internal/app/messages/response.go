@@ -29,6 +29,10 @@ func roundCredits(c float64) float64 {
 
 const retryReasonEmptyVisibleEndTurn = "empty_visible_end_turn"
 
+// reasonUpstreamCallFailed reports that the upstream call itself failed and
+// the error was already written to the client. It is terminal: never retried.
+const reasonUpstreamCallFailed = "upstream_call_failed"
+
 func (s *Service) handleStreamingResponse(ctx context.Context, session *streamSession, apiResp *kiroclient.Response, kiroModel, model string, contextWindowSize int, stopSequences []string, maxTokens int, preCountedInputTokens int, capture *upstreamAttemptCapture, toolNameMap map[string]string) string {
 	traceID, short := logging.TraceIDs(ctx)
 

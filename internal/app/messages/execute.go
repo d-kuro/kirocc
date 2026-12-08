@@ -41,7 +41,7 @@ func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, sess
 		} else {
 			httpx.WriteError(w, http.StatusBadGateway, errTypeAPI, "upstream API error")
 		}
-		return ""
+		return reasonUpstreamCallFailed
 	}
 	body := apiResp.Body
 	defer func() { _ = body.Close() }()
@@ -78,7 +78,7 @@ func (s *Service) executeRetry(ctx context.Context, w http.ResponseWriter, sessi
 	_, short := logging.TraceIDs(ctx)
 
 	reason := s.callAndHandle(ctx, w, session, inv, 1)
-	if reason == "" {
+	if reason == "" || reason == reasonUpstreamCallFailed {
 		return
 	}
 
@@ -86,12 +86,22 @@ func (s *Service) executeRetry(ctx context.Context, w http.ResponseWriter, sessi
 		"trace_id", short,
 		"reason", reason,
 	)
-	// Clear conversation ID to break out of stuck state (empty_visible_end_turn
-	// or retryable invalidStateEvent like CONTENT_LENGTH_EXCEEDS_THRESHOLD).
-	inv.payload.ConversationState.ConversationID = ""
+	emptyRetry := reason == retryReasonEmptyVisibleEndTurn
+	if emptyRetry {
+		if err := s.emptyRetry.prepare(ctx, inv.payload); err != nil {
+			return // client went away during the retry delay
+		}
+	} else {
+		// Clear conversation ID to break out of a stuck state signaled by a
+		// retryable invalidStateEvent like CONTENT_LENGTH_EXCEEDS_THRESHOLD.
+		inv.payload.ConversationState.ConversationID = ""
+	}
 
 	reason2 := s.callAndHandle(ctx, w, session, inv, 2)
-	if reason2 == "" {
+	if emptyRetry {
+		s.emptyRetry.logOutcome(ctx, short, inv.model, inv.thinking, reason2 == "")
+	}
+	if reason2 == "" || reason2 == reasonUpstreamCallFailed {
 		return
 	}
 	if reason2 == retryReasonEmptyVisibleEndTurn {
