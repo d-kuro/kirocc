@@ -160,7 +160,7 @@
 - [x] T3 retry no caminho normal (`7ea64be`)
 - [x] T4 retry no loop de server tools (`feed464`)
 - [x] T5 validação local
-- [ ] T6 painel final e PR
+- [x] T6 painel final e PR
 - [ ] R9 escolha do modo padrão (depois do merge)
 
 ## Execução
@@ -286,3 +286,17 @@ Sugestões adotadas: `statusRecorder.Unwrap()`; teste de cancelamento determiní
 Achado bloqueante: no loop de server tools o atributo `model` dos logs de detecção e de resultado usava o modelo pedido pelo cliente (`claude-opus-5-5`), enquanto o caminho normal e os logs existentes (`logRequest`, captura) usam o modelo resolvido do Kiro (`claude-opus-5.5`). A mesma métrica ficaria dividida em dois nomes. Correção: os dois logs do loop usam `buildOpts.ModelID`. Testes: `TestE2E_EmptyRetry_ServerToolDetectionLogsDiagnostics` e `TestE2E_EmptyRetry_ServerTool/delayed_waits_and_recovers` passam a exigir `"model":"claude-opus-5.5"` (RED confirmado antes da correção).
 
 Correção de texto desta spec: o log de detecção traz `attempt`, `model` e `effort`, e o de resultado traz `effort` (não `thinking`); `retryNudge` é `bool`. As notas anteriores que dizem o contrário foram superadas pela rodada 1.
+
+### Painel final, rodada 4 (snapshot `53f0d6618998dd41`)
+
+| Revisor | Status |
+|---|---|
+| `manuca_spec_correctness` | PASS |
+| `manuca_security_operations` | PASS |
+| `manuca_clean_code` | PASS |
+| `manuca_simplicity` | PASS |
+| `manuca_overengineering` | PASS |
+| `manuca_complexity` | PASS |
+| `manuca_best_practices` | PASS |
+
+Sugestões não bloqueantes registradas para depois (não aplicadas para não invalidar o snapshot aprovado): extrair um helper único para o `statusRecorder` + cálculo de `failed` + `logOutcome` (hoje duplicado em `executeRetry` e `runServerToolsWithRetry`) e criá-lo só no retry de resposta vazia; levar `attempt`/`effort` no `invocation` em vez do parâmetro `emptyDiag`; alinhar a tabela de flags do README; mover o log `empty retry policy` para não separar as duas linhas de subida; no PR de R9, remover os modos que perderem a comparação.
