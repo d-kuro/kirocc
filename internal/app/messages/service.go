@@ -22,11 +22,19 @@ type Service struct {
 	captureEnabled    bool
 	keepAliveInterval time.Duration
 	maxRequestBody    int64
+	emptyRetry        emptyRetryPolicy
 	// webSearch runs the searches for an emulated web_search_20250305 tool.
 	// Nil disables the emulation, in which case a request carrying that tool is
 	// refused rather than answered without the search.
 	webSearch           websearch.Provider
 	webSearchMaxResults int
+}
+
+// emptyRetryPolicy decides how a thinking-only (empty visible) response is
+// retried. The zero value is the immediate mode.
+type emptyRetryPolicy struct {
+	mode  string
+	delay time.Duration
 }
 
 // Option configures a Service.
@@ -52,6 +60,13 @@ func WithWebSearch(provider websearch.Provider, maxResults int) Option {
 // A zero duration disables the heartbeat.
 func WithKeepAliveInterval(interval time.Duration) Option {
 	return func(s *Service) { s.keepAliveInterval = interval }
+}
+
+// WithEmptyRetry sets how a thinking-only (empty visible) response is retried:
+// config.EmptyRetryImmediate (default), EmptyRetryDelayed or EmptyRetryNudge,
+// with delay applied before the retry in the last two modes.
+func WithEmptyRetry(mode string, delay time.Duration) Option {
+	return func(s *Service) { s.emptyRetry = emptyRetryPolicy{mode: mode, delay: delay} }
 }
 
 // WithMaxRequestBody caps the client request body in bytes. Zero disables the

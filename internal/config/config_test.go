@@ -363,3 +363,51 @@ func TestConfig_Validate(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyEnvOverrides_EmptyRetry(t *testing.T) {
+	tests := []struct {
+		name         string
+		mode         string
+		delay        string
+		wantMode     string
+		wantDelay    time.Duration
+		wantApplyErr bool
+		wantValidErr bool
+	}{
+		{name: "unset keeps flag defaults", wantMode: EmptyRetryImmediate, wantDelay: time.Second},
+		{name: "nudge with delay", mode: "nudge", delay: "2s", wantMode: EmptyRetryNudge, wantDelay: 2 * time.Second},
+		{name: "delayed without delay", mode: "delayed", wantMode: EmptyRetryDelayed, wantDelay: time.Second},
+		{name: "zero delay", mode: "delayed", delay: "0", wantMode: EmptyRetryDelayed, wantDelay: 0},
+		{name: "upper bound", delay: "10s", wantMode: EmptyRetryImmediate, wantDelay: 10 * time.Second},
+		{name: "unknown mode", mode: "fast", wantMode: "fast", wantDelay: time.Second, wantValidErr: true},
+		{name: "delay too long", delay: "11s", wantMode: EmptyRetryImmediate, wantDelay: 11 * time.Second, wantValidErr: true},
+		{name: "negative delay", delay: "-1s", wantMode: EmptyRetryImmediate, wantDelay: -time.Second, wantValidErr: true},
+		{name: "invalid delay", delay: "soon", wantApplyErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("KIROCC_EMPTY_RETRY_MODE", tt.mode)
+			t.Setenv("KIROCC_EMPTY_RETRY_DELAY", tt.delay)
+			cfg := Config{Host: "127.0.0.1", Port: 3456, EmptyRetryMode: EmptyRetryImmediate, EmptyRetryDelay: DefaultEmptyRetryDelay}
+
+			err := ApplyEnvOverrides(&cfg)
+			if (err != nil) != tt.wantApplyErr {
+				t.Fatalf("ApplyEnvOverrides() err = %v, wantApplyErr = %v", err, tt.wantApplyErr)
+			}
+			if tt.wantApplyErr {
+				return
+			}
+			if cfg.EmptyRetryMode != tt.wantMode || cfg.EmptyRetryDelay != tt.wantDelay {
+				t.Fatalf("mode/delay = %q/%v, want %q/%v", cfg.EmptyRetryMode, cfg.EmptyRetryDelay, tt.wantMode, tt.wantDelay)
+			}
+			err = cfg.Validate()
+			if (err != nil) != tt.wantValidErr {
+				t.Fatalf("Validate() err = %v, wantValidErr = %v", err, tt.wantValidErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "empty-retry") {
+				t.Fatalf("Validate() error %q does not name the option", err)
+			}
+		})
+	}
+}

@@ -115,3 +115,21 @@ func TestParseFlags_KeepAliveInterval(t *testing.T) {
 		}
 	})
 }
+
+func TestParseFlags_EmptyRetry(t *testing.T) {
+	cfg, err := parseFlags(nil)
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.EmptyRetryMode != config.EmptyRetryImmediate || cfg.EmptyRetryDelay != time.Second {
+		t.Fatalf("defaults = %q/%v, want immediate/1s", cfg.EmptyRetryMode, cfg.EmptyRetryDelay)
+	}
+
+	cfg, err = parseFlags([]string{"-empty-retry-mode", "delayed", "-empty-retry-delay", "500ms"})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.EmptyRetryMode != config.EmptyRetryDelayed || cfg.EmptyRetryDelay != 500*time.Millisecond {
+		t.Fatalf("flags = %q/%v, want delayed/500ms", cfg.EmptyRetryMode, cfg.EmptyRetryDelay)
+	}
+}

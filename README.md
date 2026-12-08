@@ -112,6 +112,8 @@ API keys are available for Kiro Pro, Pro+, Pro Max, and Power subscribers. On gr
 | `-kiro-api-region`         | (credential's region)     | Region for Kiro API endpoints (`runtime.<region>.kiro.dev`)                                      |
 | `-model-discovery`         | `true`                    | Fetch Kiro's model catalog at startup                                                            |
 | `-keepalive-interval`      | `15s`                     | SSE idle keep-alive interval (0 = disabled)                                                      |
+| `-empty-retry-mode`       | `immediate`               | How a thinking-only (empty visible) response is retried: `immediate` (retry at once with a fresh conversation ID), `delayed` (wait `-empty-retry-delay`, keep the conversation ID) or `nudge` (as `delayed`, plus a short reminder asking for a visible reply) |
+| `-empty-retry-delay`      | `1s`                      | Wait before the retry in `delayed`/`nudge` mode (0 to 10s)                                        |
 | `-response-header-timeout` | `30s`                     | Max wait for Kiro response headers (0 = no limit, otherwise >= 1s)                               |
 | `-web-search-provider`     | (none)                    | Run `web_search_20250305` proxy-side via `brave`, `tavily`, `exa` or `custom`; empty disables it |
 | `-web-search-api-key`      | (none)                    | API key for the search provider                                                                  |
@@ -149,6 +151,8 @@ Command-line options can be overridden with environment variables.
 | `KIRO_API_REGION`                | `-kiro-api-region`         |
 | `KIROCC_MODEL_DISCOVERY`         | `-model-discovery`         |
 | `KIROCC_KEEPALIVE_INTERVAL`      | `-keepalive-interval`      |
+| `KIROCC_EMPTY_RETRY_MODE`        | `-empty-retry-mode`        |
+| `KIROCC_EMPTY_RETRY_DELAY`       | `-empty-retry-delay`       |
 | `KIROCC_RESPONSE_HEADER_TIMEOUT` | `-response-header-timeout` |
 | `KIROCC_WEB_SEARCH_PROVIDER`     | `-web-search-provider`     |
 | `KIROCC_WEB_SEARCH_API_KEY`      | `-web-search-api-key`      |
