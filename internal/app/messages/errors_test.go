@@ -1,0 +1,133 @@
+package messages
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/d-kuro/kirocc/internal/kiroclient"
+)
+
+func TestUpstreamCallError(t *testing.T) {
+	longMessage := strings.Repeat("x", 400)
+	tests := []struct {
+		name           string
+		err            error
+		wantStatus     int
+		wantType       string
+		wantMessage    string
+		wantRetryAfter string
+	}{
+		{
+			name:        "invalid model ID names the requested model",
+			err:         &kiroclient.UpstreamError{Status: 400, Reason: "INVALID_MODEL_ID", Message: "Invalid model ID."},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: `model "claude-x-1" is not available for this Kiro account or organization`,
+		},
+		{
+			name:        "other validation error keeps the Kiro message",
+			err:         &kiroclient.UpstreamError{Status: 400, Message: "bad field"},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "bad field",
+		},
+		{
+			name:        "validation error without message",
+			err:         &kiroclient.UpstreamError{Status: 400, Body: "<html>nope</html>"},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "upstream rejected the request",
+		},
+		{
+			name:        "401 is an authentication error",
+			err:         &kiroclient.UpstreamError{Status: 401},
+			wantStatus:  http.StatusUnauthorized,
+			wantType:    "authentication_error",
+			wantMessage: "upstream authentication failed",
+		},
+		{
+			name:        "403 without body is a permission error",
+			err:         &kiroclient.UpstreamError{Status: 403},
+			wantStatus:  http.StatusForbidden,
+			wantType:    "permission_error",
+			wantMessage: "upstream denied access",
+		},
+		{
+			name:           "429 keeps Retry-After",
+			err:            &kiroclient.UpstreamError{Status: 429, Message: "Too many requests", RetryAfter: "7"},
+			wantStatus:     http.StatusTooManyRequests,
+			wantType:       "rate_limit_error",
+			wantMessage:    "Too many requests",
+			wantRetryAfter: "7",
+		},
+		{
+			name:        "429 without message",
+			err:         &kiroclient.UpstreamError{Status: 429},
+			wantStatus:  http.StatusTooManyRequests,
+			wantType:    "rate_limit_error",
+			wantMessage: "upstream rate limit exceeded",
+		},
+		{
+			name:        "other 4xx is an invalid request",
+			err:         &kiroclient.UpstreamError{Status: 404},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "upstream rejected the request",
+		},
+		{
+			name:        "500 stays a retryable api error",
+			err:         &kiroclient.UpstreamError{Status: 500, Message: "boom", RetryAfter: "3"},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
+			name:        "503 stays a retryable api error",
+			err:         &kiroclient.UpstreamError{Status: 503},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
+			name:        "transport error stays a retryable api error",
+			err:         io.EOF,
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
+			name:        "timeout stays a retryable api error",
+			err:         context.DeadlineExceeded,
+			wantStatus:  http.StatusBadGateway,
+			wantType:    "api_error",
+			wantMessage: "upstream API error",
+		},
+		{
+			name:        "long Kiro message is truncated",
+			err:         &kiroclient.UpstreamError{Status: 400, Message: longMessage},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: longMessage[:300],
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			final, retryAfter := upstreamCallError(tt.err, "claude-x-1")
+			if final.status != tt.wantStatus {
+				t.Errorf("status = %d, want %d", final.status, tt.wantStatus)
+			}
+			if final.jsonType != tt.wantType || final.sseType != tt.wantType {
+				t.Errorf("types = %q/%q, want %q", final.jsonType, final.sseType, tt.wantType)
+			}
+			if final.jsonMessage != tt.wantMessage || final.sseMessage != tt.wantMessage {
+				t.Errorf("messages = %q/%q, want %q", final.jsonMessage, final.sseMessage, tt.wantMessage)
+			}
+			if retryAfter != tt.wantRetryAfter {
+				t.Errorf("retryAfter = %q, want %q", retryAfter, tt.wantRetryAfter)
+			}
+		})
+	}
+}
