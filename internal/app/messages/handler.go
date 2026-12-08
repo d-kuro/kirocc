@@ -10,6 +10,7 @@ import (
 	"github.com/d-kuro/kirocc/internal/advisor"
 	"github.com/d-kuro/kirocc/internal/anthropic"
 	"github.com/d-kuro/kirocc/internal/auth"
+	"github.com/d-kuro/kirocc/internal/config"
 	"github.com/d-kuro/kirocc/internal/httpx"
 	"github.com/d-kuro/kirocc/internal/logging"
 	"github.com/d-kuro/kirocc/internal/models"
@@ -213,7 +214,15 @@ func (s *Service) runServerToolsWithRetry(ctx context.Context, w http.ResponseWr
 		return
 	}
 	slog.WarnContext(ctx, "retrying server tool loop after empty visible end_turn", "trace_id", short)
-	if r2 := orch.run(ctx, w, session); r2 == retryReasonEmptyVisibleEndTurn {
+	if err := s.emptyRetry.wait(ctx); err != nil {
+		return // client went away during the retry delay
+	}
+	if s.emptyRetry.mode == config.EmptyRetryNudge {
+		orch.retryNudge = true
+	}
+	r2 := orch.run(ctx, w, session)
+	s.emptyRetry.logOutcome(ctx, short, orch.req.Model, orch.buildOpts.Effort != "", r2 == "")
+	if r2 == retryReasonEmptyVisibleEndTurn {
 		slog.ErrorContext(ctx, "server tool retry also returned empty visible end_turn", "trace_id", short)
 		if session != nil {
 			_ = session.WriteFinalError(newStreamFinalError(http.StatusBadGateway, errTypeAPI, "upstream returned empty response"), nil)

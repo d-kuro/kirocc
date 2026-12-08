@@ -276,3 +276,108 @@ func TestE2E_EmptyRetry_CancelDuringDelay(t *testing.T) {
 		t.Fatalf("calls = %d, want 1 (no retry after the client went away)", len(calls))
 	}
 }
+
+const toolSearchRequest = `{
+	"model":"claude-opus-5-5",
+	"max_tokens":64,
+	"stream":true,
+	"messages":[{"role":"user","content":"find a read tool"}],
+	"tools":[
+		{"type":"tool_search_tool_regex_20251119","name":"tool_search_tool_regex"},
+		{"name":"Read","description":"Read a file","input_schema":{"type":"object","properties":{"path":{"type":"string"}}},"defer_loading":true}
+	]
+}`
+
+var toolSearchReply = eventsResponse("toolUseEvent", mustJSON(map[string]any{
+	"name": "ToolSearch", "toolUseId": "tool-search-1", "input": `{"query":"Read"}`, "stop": true,
+}))
+
+func TestE2E_EmptyRetry_ServerTool(t *testing.T) {
+	t.Run("delayed waits and recovers", func(t *testing.T) {
+		logs := setupCaptureTest(t)
+		client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, textReply}}
+		srv := newEmptyRetryServer(t, client, "delayed", 30*time.Millisecond)
+		defer srv.Close()
+
+		resp := postMessages(t, srv.URL, toolSearchRequest)
+		body := readAll(t, resp)
+		_ = resp.Body.Close()
+
+		if !strings.Contains(body, "visible answer") {
+			t.Fatalf("body = %s, want the retried answer", body)
+		}
+		calls := client.recorded()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %d, want 2", len(calls))
+		}
+		if gap := calls[1].at.Sub(calls[0].at); gap < 30*time.Millisecond {
+			t.Errorf("retry after %v, want at least 30ms", gap)
+		}
+		if strings.Contains(calls[1].content, "system-reminder") {
+			t.Errorf("delayed retry carries the nudge: %q", calls[1].content)
+		}
+		if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"recovered"`) || !strings.Contains(line, `"retry_mode":"delayed"`) {
+			t.Errorf("outcome log = %s, want recovered with mode delayed", line)
+		}
+	})
+
+	t.Run("nudge only on the first round of the retry", func(t *testing.T) {
+		client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, toolSearchReply, textReply}}
+		srv := newEmptyRetryServer(t, client, "nudge", 0)
+		defer srv.Close()
+
+		resp := postMessages(t, srv.URL, toolSearchRequest)
+		_ = readAll(t, resp)
+		_ = resp.Body.Close()
+
+		calls := client.recorded()
+		if len(calls) != 3 {
+			t.Fatalf("calls = %d, want 3 (empty, retry round 1, retry round 2)", len(calls))
+		}
+		if strings.Contains(calls[0].content, "system-reminder") {
+			t.Errorf("first attempt carries the nudge: %q", calls[0].content)
+		}
+		if !strings.HasSuffix(calls[1].content, wantEmptyRetryNudge) {
+			t.Errorf("retry round 1 content = %q, want the nudge at the end", calls[1].content)
+		}
+		if strings.Contains(calls[2].content, "system-reminder") {
+			t.Errorf("retry round 2 carries the nudge: %q", calls[2].content)
+		}
+	})
+
+	t.Run("empty twice fails", func(t *testing.T) {
+		logs := setupCaptureTest(t)
+		client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, emptyReply}}
+		srv := newEmptyRetryServer(t, client, "delayed", 0)
+		defer srv.Close()
+
+		resp := postMessages(t, srv.URL, toolSearchRequest)
+		_ = readAll(t, resp)
+		_ = resp.Body.Close()
+
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502", resp.StatusCode)
+		}
+		if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"failed"`) {
+			t.Errorf("outcome log = %s, want failed", line)
+		}
+	})
+}
+
+func TestE2E_EmptyRetry_ServerToolUpstreamErrorIsFailed(t *testing.T) {
+	logs := setupCaptureTest(t)
+	upstreamErr := func() (*kiroclient.Response, error) {
+		return nil, &kiroclient.UpstreamError{Status: http.StatusInternalServerError}
+	}
+	client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, upstreamErr}}
+	srv := newEmptyRetryServer(t, client, "delayed", 0)
+	defer srv.Close()
+
+	resp := postMessages(t, srv.URL, toolSearchRequest)
+	_ = readAll(t, resp)
+	_ = resp.Body.Close()
+
+	if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"failed"`) {
+		t.Errorf("outcome log = %s, want failed", line)
+	}
+}

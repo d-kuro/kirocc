@@ -78,6 +78,9 @@ type serverToolOrchestrator struct {
 	// dropNames are the synthetic Kiro tool names this orchestrator intercepts.
 	// Fixed once at construction: the active contexts never change afterwards.
 	dropNames []string
+	// retryNudge makes the next built payload carry emptyRetryNudge. Set by
+	// the nudge retry mode and cleared once used.
+	retryNudge bool
 }
 
 // dropToolNames returns the synthetic Kiro tool names the orchestrator
@@ -156,7 +159,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			_ = session.WriteFinalError(final, func() error {
 				return sw.WriteError(errTypeAPI, "upstream API error")
 			})
-			return ""
+			return reasonUpstreamCallFailed
 		}
 		session.Start()
 
@@ -428,7 +431,7 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 		if err != nil {
 			logUpstreamError(ctx, short, err, "round", round+1)
 			httpx.WriteError(w, http.StatusBadGateway, errTypeAPI, "upstream API error")
-			return ""
+			return reasonUpstreamCallFailed
 		}
 
 		acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, o.req.StopSequences, o.req.MaxTokens, 0)
@@ -757,7 +760,13 @@ func buildSearchInput(query string, maxResults int) map[string]any {
 func (o *serverToolOrchestrator) buildPayload(msgs []anthropic.Message) (*kiroproto.Payload, *reqconv.ToolNameMap, error) {
 	tmpReq := *o.req
 	tmpReq.Messages = msgs
-	return reqconv.BuildPayload(&tmpReq, o.buildOpts)
+	payload, nameMap, err := reqconv.BuildPayload(&tmpReq, o.buildOpts)
+	if err == nil && o.retryNudge {
+		// Only the first round of a nudged retry carries the reminder.
+		appendNudge(&payload.ConversationState.CurrentMessage.UserInputMessage)
+		o.retryNudge = false
+	}
+	return payload, nameMap, err
 }
 
 // parseToolSearchInput extracts query and max_results from the ToolSearch tool input JSON.
