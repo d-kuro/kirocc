@@ -108,6 +108,15 @@ func upstreamCallError(err error, requestedModel string) (streamFinalError, stri
 	return newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, msg), ""
 }
 
+// writeUpstreamCallError writes a translated upstream error as a JSON response,
+// with the Retry-After header when Kiro sent one for a 429.
+func writeUpstreamCallError(w http.ResponseWriter, final streamFinalError, retryAfter string) {
+	if retryAfter != "" {
+		w.Header().Set("Retry-After", retryAfter)
+	}
+	httpx.WriteError(w, final.status, final.jsonType, final.jsonMessage)
+}
+
 // upstreamMessage returns the Kiro message capped at maxUpstreamMessageRunes,
 // or fallback when Kiro sent none.
 func upstreamMessage(message, fallback string) string {
