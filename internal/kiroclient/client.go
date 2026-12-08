@@ -78,10 +78,10 @@ type HTTPClient struct {
 	otel           bool
 	otelBodyLimit  int
 	tokenRefresher TokenRefresher
-	countTokens    func([]byte) (int, error) // nil = skip token counting
-	bodyReadIdle   time.Duration             // idle timeout for response body reads; 0 = use default
-	apiKeyAuth     bool                      // send TokenType: API_KEY with the bearer
-	headerTimeout  time.Duration             // wait for response headers; 0 = no limit
+	countTokens    func(*kiroproto.Payload) (int, error) // nil = skip token counting
+	bodyReadIdle   time.Duration                         // idle timeout for response body reads; 0 = use default
+	apiKeyAuth     bool                                  // send TokenType: API_KEY with the bearer
+	headerTimeout  time.Duration                         // wait for response headers; 0 = no limit
 }
 
 // HTTPClientOption configures an HTTPClient.
@@ -120,8 +120,8 @@ func WithAPIKeyAuth() HTTPClientOption {
 	return func(c *HTTPClient) { c.apiKeyAuth = true }
 }
 
-// WithTokenCounter sets a function to count prompt tokens from the serialized payload.
-func WithTokenCounter(fn func([]byte) (int, error)) HTTPClientOption {
+// WithTokenCounter sets a function to count prompt tokens from the payload.
+func WithTokenCounter(fn func(*kiroproto.Payload) (int, error)) HTTPClientOption {
 	return func(c *HTTPClient) { c.countTokens = fn }
 }
 
@@ -223,7 +223,7 @@ func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string
 
 	var promptTokens int
 	if c.countTokens != nil {
-		n, err := c.countTokens(body)
+		n, err := c.countTokens(payload)
 		if err != nil {
 			slog.Debug("tokencount: failed to count prompt tokens", "err", err)
 		} else {
@@ -309,12 +309,7 @@ func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string
 					}
 					continue
 				}
-				ue := &UpstreamError{
-					Status:      resp.StatusCode,
-					ContentType: ct,
-					Exception:   exType,
-					Body:        errBody,
-				}
+				ue := newUpstreamError(resp.StatusCode, resp.Header, errBody)
 				c.recordError(ctx, ue)
 				return nil, ue
 			}
@@ -357,23 +352,14 @@ func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string
 				}
 				continue
 			}
-			ue := &UpstreamError{
-				Status:      resp.StatusCode,
-				ContentType: resp.Header.Get("Content-Type"),
-				Exception:   resolveAWSException(errBody, resp.Header),
-				Body:        errBody,
-			}
+			ue := newUpstreamError(resp.StatusCode, resp.Header, errBody)
+			ue.RetryAfter = resp.Header.Get("Retry-After")
 			c.recordError(ctx, ue)
 			return nil, ue
 
 		default:
 			errBody := readLimitedBody(resp.Body, upstreamBodyLimit)
-			ue := &UpstreamError{
-				Status:      resp.StatusCode,
-				ContentType: resp.Header.Get("Content-Type"),
-				Exception:   resolveAWSException(errBody, resp.Header),
-				Body:        errBody,
-			}
+			ue := newUpstreamError(resp.StatusCode, resp.Header, errBody)
 			c.recordError(ctx, ue)
 			return nil, ue
 		}

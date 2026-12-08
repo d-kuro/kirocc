@@ -584,6 +584,58 @@ func TestUpstreamError_429(t *testing.T) {
 	}
 }
 
+// TestUpstreamError_ValidationDetails verifies that the AWS error reason and
+// message of a 400 response are kept on the UpstreamError.
+func TestUpstreamError_ValidationDetails(t *testing.T) {
+	srv := newTCP4TestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"__type":"com.amazon.kiro.runtimeservice#ValidationException","message":"Invalid model ID.","reason":"INVALID_MODEL_ID"}`))
+	}))
+	defer srv.Close()
+
+	c := NewHTTPClient(WithBaseURL(srv.URL))
+	payload := &kiroproto.Payload{ConversationState: kiroproto.ConversationState{AgentTaskType: "vibe", ChatTriggerType: "MANUAL", CurrentMessage: kiroproto.CurrentMessage{UserInputMessage: kiroproto.UserInputMessage{Content: "Hi"}}}}
+	_, err := c.GenerateAssistantResponse(context.Background(), "tok", payload, "us-east-1")
+
+	var ue *UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("expected *UpstreamError, got %T: %v", err, err)
+	}
+	if ue.Reason != "INVALID_MODEL_ID" {
+		t.Errorf("Reason = %q, want %q", ue.Reason, "INVALID_MODEL_ID")
+	}
+	if ue.Message != "Invalid model ID." {
+		t.Errorf("Message = %q, want %q", ue.Message, "Invalid model ID.")
+	}
+}
+
+// TestUpstreamError_429RetryAfter verifies that the Retry-After header of the
+// final 429 response is kept on the UpstreamError.
+func TestUpstreamError_429RetryAfter(t *testing.T) {
+	srv := newTCP4TestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"__type":"ThrottlingException","message":"Too many requests"}`))
+	}))
+	defer srv.Close()
+
+	c := NewHTTPClient(WithBaseURL(srv.URL))
+	payload := &kiroproto.Payload{ConversationState: kiroproto.ConversationState{AgentTaskType: "vibe", ChatTriggerType: "MANUAL", CurrentMessage: kiroproto.CurrentMessage{UserInputMessage: kiroproto.UserInputMessage{Content: "Hi"}}}}
+	_, err := c.GenerateAssistantResponse(context.Background(), "tok", payload, "us-east-1")
+
+	var ue *UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("expected *UpstreamError, got %T: %v", err, err)
+	}
+	if ue.RetryAfter != "7" {
+		t.Errorf("RetryAfter = %q, want %q", ue.RetryAfter, "7")
+	}
+	if ue.Message != "Too many requests" {
+		t.Errorf("Message = %q, want %q", ue.Message, "Too many requests")
+	}
+}
+
 // TestUpstreamError_400 verifies that 400 errors return *UpstreamError.
 func TestUpstreamError_400(t *testing.T) {
 	srv := newTCP4TestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

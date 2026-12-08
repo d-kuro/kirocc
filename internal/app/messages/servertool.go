@@ -152,9 +152,9 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 		apiResp, err := o.service.client.GenerateAssistantResponse(ctx, o.creds.AccessToken, payload, o.creds.Region)
 		if err != nil {
 			logUpstreamError(ctx, short, err, "round", round+1)
-			final := newStreamFinalError(http.StatusBadGateway, errTypeAPI, "upstream API error")
+			final, _ := upstreamCallError(err, o.req.Model)
 			_ = session.WriteFinalError(final, func() error {
-				return sw.WriteError(errTypeAPI, "upstream API error")
+				return sw.WriteError(final.sseType, final.sseMessage)
 			})
 			return ""
 		}
@@ -427,7 +427,8 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 		apiResp, err := o.service.client.GenerateAssistantResponse(ctx, o.creds.AccessToken, payload, o.creds.Region)
 		if err != nil {
 			logUpstreamError(ctx, short, err, "round", round+1)
-			httpx.WriteError(w, http.StatusBadGateway, errTypeAPI, "upstream API error")
+			final, retryAfter := upstreamCallError(err, o.req.Model)
+			writeUpstreamCallError(w, final, retryAfter)
 			return ""
 		}
 
