@@ -165,6 +165,13 @@ func TestResolve(t *testing.T) {
 			wantAnthropicModel: "claude-fable-5-1[1m]",
 		},
 		{
+			name:               "claude-fable-5-2 always resolves to 1m without thinking",
+			model:              "claude-fable-5-2",
+			wantKiroModel:      "claude-fable-5.2",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-fable-5-2[1m]",
+		},
+		{
 			name:               "claude-opus-5-5 always resolves to 1m without thinking",
 			model:              "claude-opus-5-5",
 			wantKiroModel:      "claude-opus-5.5",
@@ -191,6 +198,13 @@ func TestResolve(t *testing.T) {
 			wantKiroModel:      "claude-fable-5.1",
 			wantContextWindow:  ThinkingContextWindowSize,
 			wantAnthropicModel: "claude-fable-5-1[1m]",
+		},
+		{
+			name:               "claude-fable-5-2[1m] exact-match preserves suffix without thinking",
+			model:              "claude-fable-5-2[1m]",
+			wantKiroModel:      "claude-fable-5.2",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-fable-5-2[1m]",
 		},
 		{
 			name:               "claude-opus-5-5[1m] exact-match preserves suffix without thinking",
@@ -222,6 +236,14 @@ func TestResolve(t *testing.T) {
 			wantAnthropicModel: "claude-fable-5-1[1m]",
 		},
 		{
+			name:               "claude-fable-5-2 with context1M keeps thinking off",
+			model:              "claude-fable-5-2",
+			context1M:          true,
+			wantKiroModel:      "claude-fable-5.2",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-fable-5-2[1m]",
+		},
+		{
 			name:               "claude-opus-5-5 with context1M keeps thinking off",
 			model:              "claude-opus-5-5",
 			context1M:          true,
@@ -243,6 +265,13 @@ func TestResolve(t *testing.T) {
 			wantKiroModel:      "claude-fable-5.1",
 			wantContextWindow:  ThinkingContextWindowSize,
 			wantAnthropicModel: "claude-fable-5-1[1m]",
+		},
+		{
+			name:               "kiro dotted claude-fable-5.2 resolves to hyphen anthropic form",
+			model:              "claude-fable-5.2",
+			wantKiroModel:      "claude-fable-5.2",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-fable-5-2[1m]",
 		},
 		{
 			name:               "kiro dotted claude-opus-5.5 resolves to hyphen anthropic form",
@@ -530,6 +559,10 @@ func TestListModels(t *testing.T) {
 			checkModel: "claude-fable-5.1",
 		},
 		{
+			name:       "claude-fable-5.2 is listed exactly once (both alias rows dedupe to one Kiro value)",
+			checkModel: "claude-fable-5.2",
+		},
+		{
 			name:       "claude-opus-5.5 is listed exactly once (both alias rows dedupe to one Kiro value)",
 			checkModel: "claude-opus-5.5",
 		},
@@ -615,6 +648,7 @@ func TestListModels_DisplayNames(t *testing.T) {
 		{id: "claude-opus-4-6[1m]", want: "Opus 4.6 (1M context)"},
 		{id: "claude-sonnet-5[1m]", want: "Sonnet 5 (1M context)"},
 		{id: "claude-fable-5-1[1m]", want: "Fable 5.1 (1M context)"},
+		{id: "claude-fable-5-2[1m]", want: "Fable 5.2 (1M context)"},
 		{id: "claude-opus-5-5[1m]", want: "Opus 5.5 (1M context)"},
 		{id: "claude-sonnet-5-5[1m]", want: "Sonnet 5.5 (1M context)"},
 		{id: "claude-haiku-5-5[1m]", want: "Haiku 5.5 (1M context)"},
