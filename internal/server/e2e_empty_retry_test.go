@@ -265,26 +265,49 @@ func TestE2E_EmptyRetry_InvalidStateKeepsClearingConversation(t *testing.T) {
 	}
 }
 
+// cancelOnClose cancels a context when the wrapped body is closed.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	c.cancel()
+	return c.ReadCloser.Close()
+}
+
 func TestE2E_EmptyRetry_CancelDuringDelay(t *testing.T) {
 	logs := setupCaptureTest(t)
-	client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, textReply}}
-	srv := newEmptyRetryServer(t, client, "delayed", 400*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Cancel the client request when the server closes the first (empty)
+	// attempt's body, i.e. after it has detected the empty response and right
+	// before it enters the retry delay.
+	cancelAfterFirst := func() (*kiroclient.Response, error) {
+		resp, err := emptyReply()
+		resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+		return resp, err
+	}
+	client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){cancelAfterFirst, textReply}}
+	srv := newEmptyRetryServer(t, client, "delayed", 5*time.Second)
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/messages", strings.NewReader(simpleRequest))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Claude-Code-Session-Id", "test-session")
+	start := time.Now()
 	if resp, err := http.DefaultClient.Do(req); err == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}
 
 	srv.Close() // waits for the handler to return, so its logs are complete
+	if elapsed := time.Since(start); elapsed >= 5*time.Second {
+		t.Fatalf("handler took %v, want it to stop waiting on cancel", elapsed)
+	}
 	if calls := client.recorded(); len(calls) != 1 {
 		t.Fatalf("calls = %d, want 1 (no retry after the client went away)", len(calls))
 	}
@@ -473,5 +496,41 @@ func TestE2E_EmptyRetry_ServerToolDetectionLogsDiagnostics(t *testing.T) {
 	}
 	if strings.Contains(detected, "secret plan text") {
 		t.Errorf("log leaks reasoning content: %s", detected)
+	}
+}
+
+func TestE2E_EmptyRetry_NonStreamingOutcome(t *testing.T) {
+	upstream500 := func() (*kiroclient.Response, error) {
+		return nil, &kiroclient.UpstreamError{Status: http.StatusInternalServerError}
+	}
+	tests := []struct {
+		name        string
+		body        string
+		second      func() (*kiroclient.Response, error)
+		wantOutcome string
+	}{
+		{"normal path recovered", simpleRequest, textReply, "recovered"},
+		{"normal path upstream error", simpleRequest, upstream500, "failed"},
+		{"normal path stream error", simpleRequest, nonRetryableInvalidState, "failed"},
+		{"server-tool recovered", toolSearchRequest, textReply, "recovered"},
+		{"server-tool upstream error", toolSearchRequest, upstream500, "failed"},
+		{"server-tool stream error", toolSearchRequest, nonRetryableInvalidState, "failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := setupCaptureTest(t)
+			client := &scriptedRetryClient{script: []func() (*kiroclient.Response, error){emptyReply, tt.second}}
+			srv := newEmptyRetryServer(t, client, "delayed", 0)
+			defer srv.Close()
+
+			body := strings.Replace(tt.body, `"stream":true`, `"stream":false`, 1)
+			resp := postMessages(t, srv.URL, body)
+			_ = readAll(t, resp)
+			_ = resp.Body.Close()
+
+			if line := outcomeLog(t, logs.String()); !strings.Contains(line, `"outcome":"`+tt.wantOutcome+`"`) {
+				t.Errorf("outcome log = %s, want %s", line, tt.wantOutcome)
+			}
+		})
 	}
 }

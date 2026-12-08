@@ -147,6 +147,11 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}
+
 // failed reports whether the attempt answered the client with an error.
 func (r *statusRecorder) failed() bool {
 	return r.status >= http.StatusBadRequest

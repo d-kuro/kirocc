@@ -254,3 +254,19 @@ Achados bloqueantes e correções:
 Sugestões adotadas: modo vazio normalizado para `immediate` em `WithEmptyRetry` e em `messages.New` (removido `modeName`); variável local renomeada para `isEmptyRetry`; comentários de `callAndHandle` e `executeWithRetry` atualizados; resultado `canceled` quando o cliente desiste durante a espera; teste de cancelamento mais curto e sem `sleep` fixo (espera o handler terminar com `srv.Close()`).
 
 Sugestões não adotadas: tipo nomeado para os modos (os vizinhos usam primitivos); extrair o `if session != nil` de erro final em helper (código pré-existente, fora do escopo); realinhar a tabela inteira do README.
+
+### Painel final, rodada 2 (snapshot `790bc686db627276`)
+
+| Revisor | Status |
+|---|---|
+| `manuca_spec_correctness` | FAIL |
+| `manuca_security_operations` | PASS |
+| `manuca_clean_code` | PASS |
+| `manuca_simplicity` | PASS |
+| `manuca_overengineering` | PASS |
+| `manuca_complexity` | PASS |
+| `manuca_best_practices` | PASS |
+
+Achado bloqueante: o resultado do retry sem streaming (`statusRecorder`) não tinha teste, e todos os testes de resultado usavam `"stream":true`. Correção: `TestE2E_EmptyRetry_NonStreamingOutcome` (caminho normal e server tools; `recovered`, erro HTTP e erro de stream). Verificação por mutação: com o `statusRecorder` desligado nos dois caminhos, os 4 casos `failed` falham.
+
+Sugestões adotadas: `statusRecorder.Unwrap()`; teste de cancelamento determinístico (cancela quando o servidor fecha o corpo da primeira tentativa; 0 falhas em 20 execuções com `-race`).
