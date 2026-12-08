@@ -155,11 +155,11 @@
 
 ## Checklist
 
-- [ ] T1 diagnóstico no log
-- [ ] T2 configuração
-- [ ] T3 retry no caminho normal
-- [ ] T4 retry no loop de server tools
-- [ ] T5 validação local
+- [x] T1 diagnóstico no log (`d65f028`)
+- [x] T2 configuração (`bc1b2c7`)
+- [x] T3 retry no caminho normal (`7ea64be`)
+- [x] T4 retry no loop de server tools (`feed464`)
+- [x] T5 validação local
 - [ ] T6 painel final e PR
 - [ ] R9 escolha do modo padrão (depois do merge)
 
@@ -195,4 +195,37 @@
 
 ## Evidências
 
-(preenchido durante a execução)
+### Desvios em relação ao design (registrados)
+
+- R2: `thinking_from_tags` e `upstream_stop_reason` vão no log `empty visible end_turn detected`; `model`, `thinking`, `retry_mode` e `delay` vão no log novo `empty response retry outcome`, porque só `executeRetry` e `runServerToolsWithRetry` conhecem o modo. O número da tentativa já existe no log de captura (`attempt`) em `-debug`.
+- `emptyRetryPolicy`, `emptyRetryNudge`, `prepare`, `wait`, `appendNudge` e `logOutcome` ficam em `internal/app/messages/service.go` (arquivo previsto), não num arquivo novo.
+- Nova constante `reasonUpstreamCallFailed` (`response.go`): `callAndHandle` e o loop de server tools devolvem esse motivo quando a própria chamada ao Kiro falha e o erro já foi escrito. Sem isso, o log de resultado registraria `recovered` para uma segunda tentativa que terminou em erro HTTP. É terminal e nunca dispara retry (comportamento igual ao anterior, que devolvia `""`).
+- Loop de server tools no modo `immediate`: mantém o comportamento atual (repete na hora, sem zerar o `conversationId`, porque o orquestrador reconstrói o payload). Só `delayed` e `nudge` mudam algo nesse caminho.
+- No log do loop de server tools, `thinking` é `true` quando há effort resolvido (`buildOpts.Effort != ""`), porque o orquestrador não guarda o booleano de thinking.
+
+### TDD (RED antes de GREEN)
+
+| Task | RED | GREEN |
+|---|---|---|
+| T1 | `e.StopReason undefined`, `acc.UpstreamStopReason undefined`, `ThinkingFromTags undefined`; log sem `upstream_stop_reason` e `thinking_from_tags` | `ok` em `kiroproto`, `respconv`, `server` |
+| T2 | `undefined: EmptyRetryImmediate` (build failed) | `ok` em `config` e `cmd/kirocc` |
+| T3 | `retry conversationId = "", want "test-session"`; `retry after 35µs, want at least 30ms`; nudge ausente; `outcome` ausente; `calls = 2, want 1` no cancelamento | 6 testes `TestE2E_EmptyRetry_*` PASS |
+| T4 | `retry after 96µs, want at least 30ms`; nudge ausente na rodada 1; `outcome=recovered` com erro HTTP na 2ª execução | `TestE2E_EmptyRetry_ServerTool` (3 subtestes) e `TestE2E_EmptyRetry_ServerToolUpstreamErrorIsFailed` PASS |
+
+### Gates (branch `fix/opus-empty-response-retry`, `feed464`)
+
+- `CGO_ENABLED=1 CC=clang go test -race ./...`: todos os pacotes `ok`.
+- `golangci-lint run ./...` (v2.15.0): `0 issues.`
+- Saída completa no pacote do painel.
+
+### Teste ao vivo (portas 3464 a 3466, API key, serviço da 3456 intocado)
+
+| Porta | Modo (log `empty retry policy`) | `curl` Sonnet 5.5 | `curl` Opus 5.5 | `claude -p` Opus 5.5 ("17 vezes 23") |
+|---|---|---|---|---|
+| 3464 | `mode=immediate delay=1s` | 200 `ok` | 200 `ok` | `391`, 5,1 s, 0 respostas vazias |
+| 3465 | `mode=delayed delay=1s` | 200 `ok` | 200 `ok` | `391`, 6,1 s, 0 respostas vazias |
+| 3466 | `mode=nudge delay=1s` | 200 `ok` | 200 `ok` | `391`, 5,4 s, 0 respostas vazias |
+
+Respostas vazias reais não podem ser provocadas sob demanda (cerca de 5% das requisições do Opus com raciocínio, sem padrão conhecido). O comportamento de cada modo diante de uma resposta vazia está coberto pelos testes de servidor; a comparação de taxas (R9) é feita depois do merge, em uso real.
+
+Instâncias paradas; binário, logs e diretórios temporários apagados.
