@@ -99,16 +99,26 @@ func TestE2E_UpstreamRateLimit_RetryAfter(t *testing.T) {
 	}})
 	defer srv.Close()
 
-	resp := postMessages(t, srv.URL, `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}],"stream":false}`)
-	defer func() { _ = resp.Body.Close() }()
+	requests := map[string]string{
+		"messages":    `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}],"stream":true}`,
+		"server tool": toolSearchStreamingRequest,
+	}
+	for name, streaming := range requests {
+		for _, stream := range []string{"true", "false"} {
+			t.Run(name+" stream="+stream, func(t *testing.T) {
+				resp := postMessages(t, srv.URL, strings.Replace(streaming, `"stream":true`, `"stream":`+stream, 1))
+				defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("status = %d, want 429", resp.StatusCode)
+				if resp.StatusCode != http.StatusTooManyRequests {
+					t.Fatalf("status = %d, want 429", resp.StatusCode)
+				}
+				if got := resp.Header.Get("Retry-After"); got != "7" {
+					t.Errorf("Retry-After = %q, want %q", got, "7")
+				}
+				assertErrorBody(t, readAll(t, resp), "rate_limit_error", "Too many requests")
+			})
+		}
 	}
-	if got := resp.Header.Get("Retry-After"); got != "7" {
-		t.Errorf("Retry-After = %q, want %q", got, "7")
-	}
-	assertErrorBody(t, readAll(t, resp), "rate_limit_error", "Too many requests")
 }
 
 func TestE2E_UpstreamInvalidModel_ServerTool(t *testing.T) {

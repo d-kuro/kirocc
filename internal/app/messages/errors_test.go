@@ -150,7 +150,7 @@ func TestUpstreamCallError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			final, retryAfter := upstreamCallError(tt.err, "claude-x-1")
+			final := upstreamCallError(tt.err, "claude-x-1")
 			if final.status != tt.wantStatus {
 				t.Errorf("status = %d, want %d", final.status, tt.wantStatus)
 			}
@@ -160,8 +160,8 @@ func TestUpstreamCallError(t *testing.T) {
 			if final.jsonMessage != tt.wantMessage || final.sseMessage != tt.wantMessage {
 				t.Errorf("messages = %q/%q, want %q", final.jsonMessage, final.sseMessage, tt.wantMessage)
 			}
-			if retryAfter != tt.wantRetryAfter {
-				t.Errorf("retryAfter = %q, want %q", retryAfter, tt.wantRetryAfter)
+			if final.retryAfter != tt.wantRetryAfter {
+				t.Errorf("retryAfter = %q, want %q", final.retryAfter, tt.wantRetryAfter)
 			}
 		})
 	}
