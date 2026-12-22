@@ -25,7 +25,7 @@ lint:
 	golangci-lint run
 
 vet:
-	go vet ./...
+	go vet -tags e2e ./...
 
 fmt:
 	golangci-lint fmt

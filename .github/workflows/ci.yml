@@ -21,6 +21,8 @@ jobs:
         run: go mod tidy && git diff --exit-code
       - name: go fix
         run: go fix ./... && git diff --exit-code
+      - name: go vet with E2E tests
+        run: go vet -tags e2e ./...
       - uses: golangci/golangci-lint-action@v8
         with:
           version: latest
