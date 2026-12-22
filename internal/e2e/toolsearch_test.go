@@ -21,7 +21,7 @@ import (
 func newRealServer(t *testing.T) string {
 	t.Helper()
 	authMgr := auth.NewAuthManager(config.DefaultDBPath())
-	client := kiroclient.NewHTTPClient(kiroclient.WithTokenCounter(tokencount.CountBytes))
+	client := kiroclient.NewHTTPClient(kiroclient.WithTokenCounter(tokencount.CountPayload))
 	srv := server.New(authMgr, "", client)
 	ts := testutil.NewTCP4TestServer(t, srv.Handler())
 	t.Cleanup(ts.Close)
