@@ -182,38 +182,6 @@ func TestE2E_ThinkingNative(t *testing.T) {
 	}
 }
 
-func TestE2E_EnvStateFromSystemPrompt(t *testing.T) {
-	p1 := mustJSON(map[string]string{"content": "ok"})
-	client := &capturingClient{events: []any{"assistantResponseEvent", p1}}
-
-	srv := newE2EServer(t, client)
-	defer srv.Close()
-
-	// System prompt carries a Claude Code <env> block.
-	reqBody := `{
-		"model":"claude-sonnet-4-6",
-		"system":"You are Claude Code.\n<env>\nWorking directory: /tmp/proj\nPlatform: darwin\n</env>",
-		"messages":[{"role":"user","content":"hi"}],
-		"stream":false
-	}`
-	resp := postMessages(t, srv.URL, reqBody)
-	defer func() { _ = resp.Body.Close() }()
-
-	requireStatus(t, resp, 200)
-	requireCaptured(t, client)
-
-	ctx := client.captured.ConversationState.CurrentMessage.UserInputMessage.UserInputMessageContext
-	if ctx == nil || ctx.EnvState == nil {
-		t.Fatal("expected envState forwarded on current message")
-	}
-	if ctx.EnvState.OperatingSystem != "macos" {
-		t.Fatalf("operatingSystem = %q, want macos", ctx.EnvState.OperatingSystem)
-	}
-	if ctx.EnvState.CurrentWorkingDirectory != "/tmp/proj" {
-		t.Fatalf("currentWorkingDirectory = %q, want /tmp/proj", ctx.EnvState.CurrentWorkingDirectory)
-	}
-}
-
 func TestE2E_ThinkingMode_Native(t *testing.T) {
 	p1 := mustJSON(map[string]any{"text": "Let me think...", "signature": "sig123"})
 	p2 := mustJSON(map[string]string{"content": "The answer is 42"})
@@ -247,7 +215,7 @@ func TestE2E_SystemPromptPlacement(t *testing.T) {
 
 	reqBody := `{
 		"model":"claude-sonnet-4-6",
-		"system":"You are helpful.",
+		"system":"You are helpful.\n<env>\nWorking directory: /tmp/proj\nPlatform: darwin\n</env>",
 		"messages":[
 			{"role":"user","content":"first"},
 			{"role":"assistant","content":"reply"},
@@ -269,8 +237,9 @@ func TestE2E_SystemPromptPlacement(t *testing.T) {
 	if firstUser == nil {
 		t.Fatal("first history entry is not user")
 	}
-	if !strings.Contains(firstUser.Content, "You are helpful.") {
-		t.Fatalf("system not in first history user: %q", firstUser.Content)
+	// The <env> block is how the model learns the working directory and platform.
+	if want := "You are helpful.\n<env>\nWorking directory: /tmp/proj\nPlatform: darwin\n</env>"; firstUser.Content != want {
+		t.Fatalf("system prompt = %q, want %q", firstUser.Content, want)
 	}
 	origUser := history[2].UserInputMessage
 	if origUser == nil {
@@ -278,35 +247,6 @@ func TestE2E_SystemPromptPlacement(t *testing.T) {
 	}
 	if !strings.Contains(origUser.Content, "first") {
 		t.Fatalf("original content missing: %q", origUser.Content)
-	}
-}
-
-func TestE2E_SystemPromptArray_CacheControl(t *testing.T) {
-	p1 := mustJSON(map[string]string{"content": "ok"})
-	client := &capturingClient{events: []any{"assistantResponseEvent", p1}}
-
-	srv := newE2EServer(t, client)
-	defer srv.Close()
-
-	reqBody := `{
-		"model":"claude-sonnet-4-6",
-		"system":[{"type":"text","text":"System A","cache_control":{"type":"ephemeral"}},{"type":"text","text":"System B"}],
-		"messages":[{"role":"user","content":"hi"}],
-		"stream":false
-	}`
-	resp := postMessages(t, srv.URL, reqBody)
-	defer func() { _ = resp.Body.Close() }()
-
-	requireCaptured(t, client)
-
-	// System prompt is now in history[0], not currentMessage
-	cs := client.captured.ConversationState
-	if len(cs.History) < 1 {
-		t.Fatal("expected history entries")
-	}
-	sysContent := cs.History[0].UserInputMessage.Content
-	if !strings.Contains(sysContent, "System A") || !strings.Contains(sysContent, "System B") {
-		t.Fatalf("system blocks missing from history[0]: %q", sysContent)
 	}
 }
 
@@ -400,19 +340,21 @@ func TestE2E_ImageURL_Skip(t *testing.T) {
 	}
 }
 
-func TestE2E_CacheControl(t *testing.T) {
-	p1 := mustJSON(map[string]string{"content": "ok"})
-	client := &capturingClient{events: []any{"assistantResponseEvent", p1}}
-
+// Clients put cache_control on the request, system blocks, content blocks and
+// tools. Kiro caches by itself, so the marker is ignored rather than rejected.
+func TestE2E_CacheControlIgnored(t *testing.T) {
+	client := &capturingClient{events: textEvents("ok")}
 	srv := newE2EServer(t, client)
 	defer srv.Close()
 
 	reqBody := `{
 		"model":"claude-sonnet-4-6",
+		"cache_control":{"type":"ephemeral"},
+		"system":[{"type":"text","text":"cached system","cache_control":{"type":"ephemeral","ttl":"1h"}}],
 		"messages":[
-			{"role":"user","content":[{"type":"text","text":"cached msg","cache_control":{"type":"ephemeral"}}]},
-			{"role":"assistant","content":"reply"},
-			{"role":"user","content":"next"}
+			{"role":"user","content":[{"type":"text","text":"first msg"}]},
+			{"role":"assistant","content":[{"type":"tool_use","id":"tool_1","name":"my_tool","input":{}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","content":"cached result","cache_control":{"type":"ephemeral"}}]}
 		],
 		"tools":[{"name":"my_tool","description":"A tool","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}],
 		"stream":false
@@ -423,19 +365,18 @@ func TestE2E_CacheControl(t *testing.T) {
 	requireStatus(t, resp, 200)
 	requireCaptured(t, client)
 
-	ctx := client.captured.ConversationState.CurrentMessage.UserInputMessage.UserInputMessageContext
-	if ctx == nil {
-		t.Fatal("no context")
+	if text := historyText(client.captured); !strings.Contains(text, "cached system") {
+		t.Errorf("payload is missing the system prompt: %s", text)
 	}
-	hasCachePoint := false
-	for _, te := range ctx.Tools {
-		if te.CachePoint != nil {
-			hasCachePoint = true
-			break
-		}
+	mctx := client.captured.ConversationState.CurrentMessage.UserInputMessage.UserInputMessageContext
+	if mctx == nil {
+		t.Fatal("no tools or tool results")
 	}
-	if !hasCachePoint {
-		t.Fatal("no cache point in tools")
+	if len(mctx.Tools) != 1 || mctx.Tools[0].ToolSpecification.Name != "my_tool" {
+		t.Errorf("tools = %+v, want my_tool", mctx.Tools)
+	}
+	if len(mctx.ToolResults) != 1 || mctx.ToolResults[0].ToolUseID != "tool_1" {
+		t.Errorf("tool results = %+v, want tool_1", mctx.ToolResults)
 	}
 }
 
@@ -492,9 +433,6 @@ func TestE2E_SchemaSanitization(t *testing.T) {
 		t.Fatal("no tools")
 	}
 	spec := ctx.Tools[0].ToolSpecification
-	if spec == nil {
-		t.Fatal("no tool specification")
-	}
 	if _, ok := spec.InputSchema.JSON["additionalProperties"]; ok {
 		t.Fatal("additionalProperties should be removed")
 	}

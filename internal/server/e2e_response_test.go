@@ -125,7 +125,7 @@ func TestE2E_EmptyMessages(t *testing.T) {
 	if client.captured == nil {
 		t.Fatal("payload not captured")
 	}
-	// Verify history was built (empty content is allowed — v2 captures show
+	// Verify history was built (empty content is allowed — kiro-cli captures show
 	// tool-result continuations use content="" in real kiro-cli).
 	if len(client.captured.ConversationState.History) == 0 {
 		t.Fatal("expected non-empty history")

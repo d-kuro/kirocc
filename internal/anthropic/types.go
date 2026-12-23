@@ -188,9 +188,6 @@ type ContentBlock struct {
 	Title   string `json:"title,omitempty"`
 	URL     string `json:"url,omitempty"`
 	PageAge string `json:"page_age,omitempty"`
-
-	// cache_control (prompt caching)
-	CacheControl *CacheControl `json:"cache_control,omitempty"`
 }
 
 // IsToolUse reports whether this block is a tool_use or server_tool_use block.
@@ -217,11 +214,6 @@ type ImageSource struct {
 	Type      string `json:"type"`
 	MediaType string `json:"media_type"`
 	Data      string `json:"data"`
-}
-
-// CacheControl represents cache control settings for prompt caching.
-type CacheControl struct {
-	Type string `json:"type"`
 }
 
 // Tool Search Tool type constants.
@@ -292,7 +284,6 @@ type Tool struct {
 	Name         string         `json:"name,omitempty"`
 	Description  string         `json:"description,omitempty"`
 	InputSchema  map[string]any `json:"input_schema,omitempty"`
-	CacheControl *CacheControl  `json:"cache_control,omitempty"`
 	DeferLoading bool           `json:"defer_loading,omitzero"`
 
 	// advisor_20260301 fields. Model names the advisor model the conversation
@@ -356,9 +347,7 @@ func (t Tool) IsServerTool() bool {
 
 // CallableTools returns the tools that should be forwarded to the Kiro backend
 // as callable function tools, filtering out server-side tool definitions that
-// kirocc emulates itself. The result must be used for both tool conversion and
-// cache-point placement, which walk the tool list and the converted entries in
-// lockstep.
+// kirocc emulates itself.
 func CallableTools(tools []Tool) []Tool {
 	if !slices.ContainsFunc(tools, Tool.IsServerTool) {
 		return tools
@@ -429,7 +418,6 @@ func (sp *SystemPrompt) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 
 // SystemBlock represents a single block in an array-form system prompt.
 type SystemBlock struct {
-	Type         string        `json:"type"`
-	Text         string        `json:"text"`
-	CacheControl *CacheControl `json:"cache_control,omitempty"`
+	Type string `json:"type"`
+	Text string `json:"text"`
 }

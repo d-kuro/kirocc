@@ -253,7 +253,7 @@ Pass the user's question as the query, in natural language. The search runs outs
 // never reaches the proxy.
 func (c *Context) KiroToolEntry() kiroproto.ToolEntry {
 	return kiroproto.ToolEntry{
-		ToolSpecification: &kiroproto.ToolSpecification{
+		ToolSpecification: kiroproto.ToolSpecification{
 			Name:        KiroToolName,
 			Description: toolDescription,
 			InputSchema: kiroproto.InputSchema{

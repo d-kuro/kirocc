@@ -18,7 +18,7 @@ Query forms:
 // KiroToolSearchEntry returns the Kiro tool search tool entry.
 func KiroToolSearchEntry() kiroproto.ToolEntry {
 	return kiroproto.ToolEntry{
-		ToolSpecification: &kiroproto.ToolSpecification{
+		ToolSpecification: kiroproto.ToolSpecification{
 			Name:        KiroToolSearchName,
 			Description: toolSearchDescription,
 			InputSchema: kiroproto.InputSchema{

@@ -105,7 +105,7 @@ func TestConsumeEnforcesMaxUses(t *testing.T) {
 func TestKiroToolEntryIsZeroParameter(t *testing.T) {
 	c := NewContext(advisorTool(nil), resolver)
 	entry := c.KiroToolEntry()
-	if entry.ToolSpecification == nil || entry.ToolSpecification.Name != KiroToolName {
+	if entry.ToolSpecification.Name != KiroToolName {
 		t.Fatalf("entry = %+v", entry)
 	}
 	props, _ := entry.ToolSpecification.InputSchema.JSON["properties"].(map[string]any)

@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/d-kuro/kirocc/internal/anthropic"
-	"github.com/d-kuro/kirocc/internal/kiroproto"
 	"github.com/d-kuro/kirocc/internal/websearch"
 )
 
@@ -42,16 +41,10 @@ func TestBuildPayloadReplacesWebSearchDefinition(t *testing.T) {
 	if mctx == nil {
 		t.Fatal("payload carries no message context")
 	}
-	var specs []*kiroproto.ToolSpecification
-	for _, e := range mctx.Tools {
-		if e.ToolSpecification != nil {
-			specs = append(specs, e.ToolSpecification)
-		}
+	if len(mctx.Tools) != 1 {
+		t.Fatalf("tools = %d, want exactly the synthetic web_search", len(mctx.Tools))
 	}
-	if len(specs) != 1 {
-		t.Fatalf("tool specifications = %d, want exactly the synthetic web_search", len(specs))
-	}
-	spec := specs[0]
+	spec := mctx.Tools[0].ToolSpecification
 	if spec.Name != websearch.KiroToolName {
 		t.Errorf("tool name = %q, want %q", spec.Name, websearch.KiroToolName)
 	}
@@ -83,7 +76,7 @@ func TestBuildPayloadDropsWebSearchWithoutContext(t *testing.T) {
 	}
 	mctx := payload.ConversationState.CurrentMessage.UserInputMessage.UserInputMessageContext
 	for _, e := range mctx.Tools {
-		if e.ToolSpecification != nil && e.ToolSpecification.Name == "web_search" {
+		if e.ToolSpecification.Name == "web_search" {
 			t.Fatal("web_search reached Kiro as a callable tool")
 		}
 	}

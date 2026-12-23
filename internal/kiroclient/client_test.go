@@ -65,8 +65,11 @@ func TestHTTPClient_Success(t *testing.T) {
 
 func TestHTTPClient_CorrectHeaders(t *testing.T) {
 	srv := newTCP4TestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Amz-Target") != "AmazonCodeWhispererStreamingService.GenerateAssistantResponse" {
+		if r.Header.Get("X-Amz-Target") != "KiroRuntimeService.GenerateAssistantResponse" {
 			t.Errorf("wrong X-Amz-Target: %q", r.Header.Get("X-Amz-Target"))
+		}
+		if r.Header.Get("x-amzn-kiro-fallback") != "0;max=0" {
+			t.Errorf("wrong x-amzn-kiro-fallback: %q", r.Header.Get("x-amzn-kiro-fallback"))
 		}
 		if r.Header.Get("Accept") != "*/*" {
 			t.Errorf("wrong Accept: %q", r.Header.Get("Accept"))
@@ -218,14 +221,12 @@ func TestHTTPClient_400_NoRetry(t *testing.T) {
 	}
 }
 
-// TestUserAgent_Documents2100 pins the exact User-Agent and x-amz-user-agent
-// values emitted for kiro-cli 2.10.0, captured from real traffic
-// (_docs/capture/v2.10.0/, GAR seq 08). It guards against silent version drift —
-// the strings have no other compile-time guard.
-func TestUserAgent_Documents2100(t *testing.T) {
+// TestUserAgent_MatchesKiroCLI pins the exact User-Agent and x-amz-user-agent
+// values of the emulated kiro-cli release, as seen in its real traffic.
+func TestUserAgent_MatchesKiroCLI(t *testing.T) {
 	const (
-		wantUA    = "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererstreaming/0.1.17593 os/macos lang/rust/1.92.0 md/appVersion-2.10.0 app/AmazonQ-For-CLI"
-		wantAmzUA = "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererstreaming/0.1.17593 os/macos lang/rust/1.92.0 m/F app/AmazonQ-For-CLI"
+		wantUA    = "aws-sdk-js/1.0.0 ua/2.1 os/darwin#27.3.0 lang/js md/nodejs#22.23.4 api/kiroruntime#1.0.0 m/N KiroCLI/3.14.0 KAS/0.66.182 os/macos md/appVersion-3.14.0 app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive"
+		wantAmzUA = "aws-sdk-js/1.0.0 KiroCLI/3.14.0 KAS/0.66.182 os/macos md/appVersion-3.14.0 app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive"
 	)
 	var gotUA, gotAmzUA string
 	srv := newTCP4TestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -252,38 +253,19 @@ func TestUserAgent_Documents2100(t *testing.T) {
 	}
 }
 
-// TestAmzSdkRequestHeader verifies the amz-sdk-request header reports the real
-// max retry count (max=3, matching kiro-cli 2.10.0) on the first attempt.
-func TestAmzSdkRequestHeader(t *testing.T) {
-	var got string
+// TestAttemptHeaders_ConsistentAcrossRetries verifies that the attempt counter
+// in amz-sdk-request and x-amzn-kiro-attempt never exceeds the advertised max:
+// when every attempt fails with a retryable error, the total number of requests
+// equals the headers' max (3) and the final attempt sends "attempt=3; max=3" —
+// not "attempt=4; max=3".
+func TestAttemptHeaders_ConsistentAcrossRetries(t *testing.T) {
+	type attemptHeaders struct{ sdkRequest, kiroAttempt string }
+	var headers []attemptHeaders
 	srv := newTCP4TestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.Header.Get("amz-sdk-request")
-		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	c := NewHTTPClient(WithBaseURL(srv.URL))
-	payload := &kiroproto.Payload{ConversationState: kiroproto.ConversationState{AgentTaskType: "vibe", ChatTriggerType: "MANUAL", CurrentMessage: kiroproto.CurrentMessage{UserInputMessage: kiroproto.UserInputMessage{Content: "Hi"}}}}
-	resp, err := c.GenerateAssistantResponse(context.Background(), "tok", payload, "us-east-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-
-	if want := "attempt=1; max=3"; got != want {
-		t.Errorf("amz-sdk-request = %q, want %q", got, want)
-	}
-}
-
-// TestAmzSdkRequestHeader_ConsistentAcrossRetries verifies that the attempt
-// counter never exceeds the advertised max: when every attempt fails with a
-// retryable error, the total number of requests equals the header's max (3) and
-// the final attempt sends "attempt=3; max=3" — not "attempt=4; max=3".
-func TestAmzSdkRequestHeader_ConsistentAcrossRetries(t *testing.T) {
-	var headers []string
-	srv := newTCP4TestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		headers = append(headers, r.Header.Get("amz-sdk-request"))
+		headers = append(headers, attemptHeaders{
+			sdkRequest:  r.Header.Get("amz-sdk-request"),
+			kiroAttempt: r.Header.Get("x-amzn-kiro-attempt"),
+		})
 		w.WriteHeader(http.StatusTooManyRequests) // always retryable
 		_, _ = w.Write([]byte("rate limited"))
 	}))
@@ -297,13 +279,17 @@ func TestAmzSdkRequestHeader_ConsistentAcrossRetries(t *testing.T) {
 		t.Fatal("expected error after exhausting retries")
 	}
 
-	want := []string{"attempt=1; max=3", "attempt=2; max=3", "attempt=3; max=3"}
+	want := []attemptHeaders{
+		{sdkRequest: "attempt=1; max=3", kiroAttempt: "1;max=3"},
+		{sdkRequest: "attempt=2; max=3", kiroAttempt: "2;max=3"},
+		{sdkRequest: "attempt=3; max=3", kiroAttempt: "3;max=3"},
+	}
 	if len(headers) != len(want) {
 		t.Fatalf("total attempts = %d (%v), want %d", len(headers), headers, len(want))
 	}
 	for i := range want {
 		if headers[i] != want[i] {
-			t.Errorf("attempt %d header = %q, want %q", i+1, headers[i], want[i])
+			t.Errorf("attempt %d headers = %+v, want %+v", i+1, headers[i], want[i])
 		}
 	}
 }

@@ -374,104 +374,6 @@ func TestBuildPayload_RedactedThinkingOmittedOnCompletedTurn(t *testing.T) {
 	}
 }
 
-func TestBuildPayload_EnvStateOnCurrentMessageOnly(t *testing.T) {
-	req := &anthropic.Request{
-		Model:  "claude-sonnet-4-6",
-		System: anthropic.SystemPrompt{Text: "You are helpful.\n<env>\nWorking directory: /tmp/x\nPlatform: darwin\n</env>"},
-		Messages: []anthropic.Message{
-			{Role: "user", Content: anthropic.MessageContent{Text: "Hello"}},
-			{Role: "assistant", Content: anthropic.MessageContent{Text: "Hi"}},
-			{Role: "user", Content: anthropic.MessageContent{Text: "How are you?"}},
-		},
-	}
-	payload, _, err := BuildPayload(req, BuildOptions{ModelID: "claude-sonnet-4.6", ConversationID: "conv-test"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Current message carries envState (derived from the <env> block).
-	curCtx := payload.ConversationState.CurrentMessage.UserInputMessage.UserInputMessageContext
-	if curCtx == nil || curCtx.EnvState == nil {
-		t.Fatal("current message should carry envState")
-	}
-	if curCtx.EnvState.OperatingSystem != "macos" || curCtx.EnvState.CurrentWorkingDirectory != "/tmp/x" {
-		t.Fatalf("envState = %+v", curCtx.EnvState)
-	}
-
-	// No history entry carries envState.
-	for i, h := range payload.ConversationState.History {
-		if h.UserInputMessage != nil && h.UserInputMessage.UserInputMessageContext != nil {
-			if h.UserInputMessage.UserInputMessageContext.EnvState != nil {
-				t.Fatalf("history[%d] should not carry envState", i)
-			}
-		}
-	}
-}
-
-func TestBuildPayload_EnvStateOmittedWhenNil(t *testing.T) {
-	req := &anthropic.Request{
-		Model: "claude-sonnet-4-6",
-		Messages: []anthropic.Message{
-			{Role: "user", Content: anthropic.MessageContent{Text: "Hello"}},
-		},
-	}
-	payload, err := buildPayloadForTest(req, "", "claude-sonnet-4.6", "conv-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// No tools, no tool results, no envState → no userInputMessageContext at all.
-	if payload.ConversationState.CurrentMessage.UserInputMessage.UserInputMessageContext != nil {
-		t.Fatal("userInputMessageContext should be nil when nothing to attach")
-	}
-}
-
-// TestBuildPayload_WireFieldOrder pins the JSON field order: additionalModelRequestFields
-// after profileArn at the root, and envState before tools within
-// userInputMessageContext — matching the captured kiro-cli 2.10.0 wire format.
-func TestBuildPayload_WireFieldOrder(t *testing.T) {
-	req := &anthropic.Request{
-		Model:  "claude-opus-4-8",
-		System: anthropic.SystemPrompt{Text: "<env>\nWorking directory: /tmp/x\nPlatform: darwin\n</env>"},
-		Tools: []anthropic.Tool{
-			{Name: "get_weather", Description: "Get weather", InputSchema: map[string]any{"type": "object"}},
-		},
-		Messages: []anthropic.Message{
-			{Role: "user", Content: anthropic.MessageContent{Text: "Hello"}},
-		},
-	}
-	payload, _, err := BuildPayload(req, BuildOptions{ProfileARN: "arn:test", ModelID: "claude-opus-4.8", ConversationID: "conv-test", Effort: "xhigh"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(data)
-
-	profileIdx := indexOf(s, `"profileArn"`)
-	amrfIdx := indexOf(s, `"additionalModelRequestFields"`)
-	if profileIdx < 0 || amrfIdx < 0 {
-		t.Fatalf("missing root fields in %s", s)
-	}
-	if profileIdx > amrfIdx {
-		t.Fatalf("profileArn must come before additionalModelRequestFields; got %s", s)
-	}
-
-	envIdx := indexOf(s, `"envState"`)
-	toolsIdx := indexOf(s, `"tools"`)
-	if envIdx < 0 || toolsIdx < 0 {
-		t.Fatalf("missing envState/tools in %s", s)
-	}
-	if envIdx > toolsIdx {
-		t.Fatalf("envState must come before tools; got %s", s)
-	}
-}
-
-func indexOf(haystack, needle string) int {
-	return strings.Index(haystack, needle)
-}
-
 func TestBuildPayload_EmptyProfileARN(t *testing.T) {
 	req := &anthropic.Request{
 		Model: "claude-sonnet-4-6",
@@ -529,7 +431,7 @@ func TestBuildPayload_ThinkingInHistory(t *testing.T) {
 		t.Fatalf("history len = %d, want 2", len(history))
 	}
 
-	// v2 captures show thinking blocks are NOT included in history toolUses.
+	// kiro-cli leaves thinking blocks out of history toolUses.
 	// Only regular tool_use blocks should be present.
 	arm := history[1].AssistantResponseMessage
 	if arm == nil {
@@ -577,7 +479,7 @@ func TestBuildPayload_ThinkingPendingToCurrentMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// v2 captures show thinking blocks are NOT included in history toolUses.
+	// kiro-cli leaves thinking blocks out of history toolUses.
 	// Assistant with only thinking + text should have no toolUses.
 	arm := payload.ConversationState.History[1].AssistantResponseMessage
 	if arm == nil {
@@ -631,7 +533,7 @@ func TestBuildPayload_Doc09_FullExample(t *testing.T) {
 		Stream:    true,
 		System: anthropic.SystemPrompt{
 			Blocks: []anthropic.SystemBlock{
-				{Type: "text", Text: "You are a helpful coding assistant.", CacheControl: &anthropic.CacheControl{Type: "ephemeral"}},
+				{Type: "text", Text: "You are a helpful coding assistant."},
 			},
 		},
 		Tools: []anthropic.Tool{
@@ -730,9 +632,6 @@ func TestBuildPayload_Doc09_FullExample(t *testing.T) {
 	}
 	// Schema sanitization: additionalProperties removed
 	toolSpec := ctx.Tools[0].ToolSpecification
-	if toolSpec == nil {
-		t.Fatal("expected tool specification")
-	}
 	schema := toolSpec.InputSchema.JSON
 	if _, ok := schema["additionalProperties"]; ok {
 		t.Fatal("additionalProperties should be removed")
@@ -759,6 +658,9 @@ func TestBuildPayload_NoContextWhenNoToolsOrResults(t *testing.T) {
 	h0 := payload.ConversationState.History[0].UserInputMessage
 	if h0.UserInputMessageContext != nil {
 		t.Fatal("history user message should not have UserInputMessageContext when no tools or toolResults")
+	}
+	if payload.ConversationState.CurrentMessage.UserInputMessage.UserInputMessageContext != nil {
+		t.Fatal("current message should not have UserInputMessageContext when no tools or toolResults")
 	}
 }
 

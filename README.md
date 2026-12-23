@@ -17,7 +17,7 @@ Just set `ANTHROPIC_BASE_URL` from any Anthropic API client (e.g., Claude Code) 
 - **Extended Thinking** — Enable via the `thinking` field or the `[1m]` suffix and set its depth with `output_config.effort`. Both travel natively in `additionalModelRequestFields`, limited to the values each model accepts
 - **Tool Search** — Proxy-side implementation of Anthropic's [Tool Search Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool). Supports `tool_search_tool_regex_20251119` and `tool_search_tool_bm25_20251119` with `defer_loading` for on-demand tool discovery
 - **Web Search** — Opt-in proxy-side implementation of Anthropic's [web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) (`web_search_20250305`), which Claude Code's `WebSearch` uses. Kiro has no web search, so the search runs here against Brave, Tavily, Exa or your own endpoint (`-web-search-provider`). Without a provider a request carrying the tool is refused rather than answered without the search
-- **Prompt Caching** — Converts Anthropic tool-level `cache_control` to Kiro `cachePoint`
+- **Prompt Caching** — Kiro caches prompts automatically. Anthropic `cache_control` is accepted but has no effect
 - **Truncation detection** — Automatically injects a notice into the next request when a response is truncated
 - **Retry** — Exponential backoff retry for 403 (token expiry), 429, and 5xx errors. Also retries thinking-only (empty visible) responses
 - **Upstream error translation** — A final Kiro error is returned with the matching Anthropic status and error type instead of a blanket 502: a model the account cannot use (`INVALID_MODEL_ID`) and other validation errors become 400 `invalid_request_error`, 401/403 become `authentication_error`/`permission_error`, and 429 becomes `rate_limit_error` (with `Retry-After` when Kiro sends it). 5xx, 408/409, a 200 carrying an exception envelope and network failures stay 502, so clients keep retrying only what can succeed
@@ -267,8 +267,6 @@ flowchart TB
             ToolConv["Tool & Schema Conversion"]
             ToolSearch["Tool Search<br/>(regex / BM25)"]
             EffortResolve["Effort Resolution<br/>(native output_config.effort)"]
-            EnvState["Env State<br/>(&lt;env&gt; block → operatingSystem/cwd, current message only)"]
-            CacheConv["Cache Point Conversion<br/>(tool-level only)"]
         end
 
         subgraph respconv ["Response Conversion"]
@@ -307,10 +305,8 @@ flowchart TB
    - Converts tools and sanitizes JSON Schema (removes unsupported keywords, flattens `anyOf`/`oneOf`/`allOf`)
    - If tool search tools are present, partitions tools into active/deferred and injects a proxy-side `ToolSearch` tool
    - Extracts system prompt and places it as a history entry pair
-   - Parses the `<env>` block from the system prompt into `envState` (`operatingSystem`, `currentWorkingDirectory`) and attaches it to the current message only
    - Reorders tool results to match the preceding assistant's tool_use order
    - Forwards thinking and reasoning effort natively as `additionalModelRequestFields.thinking` and `.output_config.effort` at the request root (sibling of `conversationState`), limited to the values each model accepts
-   - Converts Anthropic tool-level `cache_control` to Kiro `cachePoint`
 6. Kiro API returns an AWS Event Stream (binary frames)
 7. Response conversion pipeline:
    - Parses binary event stream frames
