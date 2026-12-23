@@ -176,7 +176,7 @@ func TestScanMessageContentImages(t *testing.T) {
 			name: "base64_png",
 			content: anthropic.MessageContent{
 				Blocks: []anthropic.ContentBlock{
-					{Type: "image", Source: &anthropic.ImageSource{Type: "base64", MediaType: "image/png", Data: "iVBOR"}},
+					{Type: "image", Source: &anthropic.MediaSource{Type: "base64", MediaType: "image/png", Data: "iVBOR"}},
 				},
 			},
 			wantLen:    1,
@@ -187,7 +187,7 @@ func TestScanMessageContentImages(t *testing.T) {
 			name: "jpeg",
 			content: anthropic.MessageContent{
 				Blocks: []anthropic.ContentBlock{
-					{Type: "image", Source: &anthropic.ImageSource{Type: "base64", MediaType: "image/jpeg", Data: "data"}},
+					{Type: "image", Source: &anthropic.MediaSource{Type: "base64", MediaType: "image/jpeg", Data: "data"}},
 				},
 			},
 			wantLen:    1,
@@ -198,7 +198,7 @@ func TestScanMessageContentImages(t *testing.T) {
 			name: "url_skipped",
 			content: anthropic.MessageContent{
 				Blocks: []anthropic.ContentBlock{
-					{Type: "image", Source: &anthropic.ImageSource{Type: "url", MediaType: "image/png", Data: "http://example.com/img.png"}},
+					{Type: "image", Source: &anthropic.MediaSource{Type: "url", MediaType: "image/png", Data: "http://example.com/img.png"}},
 				},
 			},
 			wantLen: 0,
@@ -211,7 +211,8 @@ func TestScanMessageContentImages(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, got := scanMessageContent(tt.content)
+			_, attached := scanMessageContent(tt.content)
+			got := attached.images
 			if len(got) != tt.wantLen {
 				t.Fatalf("got %d, want %d", len(got), tt.wantLen)
 			}

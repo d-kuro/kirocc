@@ -166,8 +166,8 @@ type ContentBlock struct {
 	Content   MessageContent `json:"content"`
 	IsError   bool           `json:"is_error,omitzero"`
 
-	// image block
-	Source *ImageSource `json:"source,omitempty"`
+	// image / document block. A document's name is its Title.
+	Source *MediaSource `json:"source,omitempty"`
 
 	// tool_reference block
 	ToolName string `json:"tool_name,omitempty"`
@@ -209,8 +209,8 @@ func (b ContentBlock) IsServerToolResult() bool {
 		b.Type == BlockTypeWebSearchToolResult
 }
 
-// ImageSource represents the source of an image content block.
-type ImageSource struct {
+// MediaSource represents the source of an image or document content block.
+type MediaSource struct {
 	Type      string `json:"type"`
 	MediaType string `json:"media_type"`
 	Data      string `json:"data"`
@@ -261,6 +261,7 @@ const (
 	BlockTypeText                   = "text"
 	BlockTypeThinking               = "thinking"
 	BlockTypeImage                  = "image"
+	BlockTypeDocument               = "document"
 	BlockTypeToolUse                = "tool_use"
 	BlockTypeServerToolUse          = "server_tool_use"
 	BlockTypeToolResult             = "tool_result"

@@ -85,6 +85,20 @@ func TestUpstreamCallError(t *testing.T) {
 			wantMessage: "upstream API error",
 		},
 		{
+			name:        "password-protected document gets the wording Claude Code recognizes",
+			err:         &kiroclient.UpstreamError{Status: 400, Reason: "DOCUMENT_PASSWORD_PROTECTED", Message: "Password protected documents are not supported."},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "The PDF specified is password protected.",
+		},
+		{
+			name:        "document with too many pages gets the wording Claude Code recognizes",
+			err:         &kiroclient.UpstreamError{Status: 400, Reason: "DOCUMENT_MAXIMUM_PAGES_EXCEEDED", Message: "The document exceeds the maximum page limit of 100 pages."},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "A maximum of 100 PDF pages may be provided.",
+		},
+		{
 			name:        "503 stays a retryable api error",
 			err:         &kiroclient.UpstreamError{Status: 503},
 			wantStatus:  http.StatusBadGateway,

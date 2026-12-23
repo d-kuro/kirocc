@@ -44,10 +44,10 @@ func BuildPayload(req *anthropic.Request, options BuildOptions) (*kiroproto.Payl
 	msgs := Normalize(req.Messages, hasTools)
 	historyMsgs, lastMsg := splitMessages(msgs)
 
-	// Single-pass scan of the current message for tool_results and images.
+	// Single-pass scan of the current message for tool_results and attachments.
 	// The tool_result IDs also identify which trailing assistant tool round is
 	// still in flight (for redacted reasoning replay in history).
-	toolResults, images := scanMessageContent(lastMsg.Content)
+	toolResults, attached := scanMessageContent(lastMsg.Content)
 	currentToolResultIDs := make([]string, 0, len(toolResults))
 	for _, tr := range toolResults {
 		currentToolResultIDs = append(currentToolResultIDs, tr.ToolUseID)
@@ -63,7 +63,7 @@ func BuildPayload(req *anthropic.Request, options BuildOptions) (*kiroproto.Payl
 	if len(historyMsgs) > 0 {
 		precedingToolUseIDs = extractToolUseIDs(historyMsgs[len(historyMsgs)-1])
 	}
-	userInputMessage := buildCurrentMessage(lastContent, options.ModelID, toolEntries, toolResults, images, precedingToolUseIDs)
+	userInputMessage := buildCurrentMessage(lastContent, options.ModelID, toolEntries, toolResults, attached, precedingToolUseIDs)
 
 	convState := kiroproto.ConversationState{
 		ConversationID:  options.ConversationID,
@@ -172,11 +172,13 @@ func placeSystemPrompt(systemPrompt string, history []kiroproto.HistoryEntry, la
 }
 
 // buildCurrentMessage constructs the Kiro UserInputMessage from the last Anthropic message.
-func buildCurrentMessage(lastContent, modelID string, toolEntries []kiroproto.ToolEntry, toolResults []kiroproto.ToolResult, images []kiroproto.Image, precedingToolUseIDs []string) kiroproto.UserInputMessage {
+func buildCurrentMessage(lastContent, modelID string, toolEntries []kiroproto.ToolEntry, toolResults []kiroproto.ToolResult, attached attachments, precedingToolUseIDs []string) kiroproto.UserInputMessage {
 	msg := kiroproto.UserInputMessage{
-		Content: lastContent,
-		ModelID: modelID,
-		Origin:  kiroproto.OriginKiroCLI,
+		Content:   lastContent,
+		ModelID:   modelID,
+		Origin:    kiroproto.OriginKiroCLI,
+		Images:    attached.images,
+		Documents: attached.documents,
 	}
 
 	toolResults = ReorderToolResults(toolResults, precedingToolUseIDs)
@@ -188,10 +190,6 @@ func buildCurrentMessage(lastContent, modelID string, toolEntries []kiroproto.To
 	// tool-result-only turns keep empty currentMessage.content instead of "Continue".
 	if msg.Content == "" && len(toolResults) == 0 {
 		msg.Content = syntheticContinue
-	}
-
-	if len(images) > 0 {
-		msg.Images = images
 	}
 
 	return msg

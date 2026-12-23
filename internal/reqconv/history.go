@@ -116,7 +116,7 @@ func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolRes
 	for i, msg := range msgs {
 		switch msg.Role {
 		case "user":
-			toolResults, images := scanMessageContent(msg.Content)
+			toolResults, attached := scanMessageContent(msg.Content)
 			content := ExtractTextContent(msg.Content)
 			// Kiro rejects a history entry that carries no content at all, so an
 			// image-only message (its text is empty once the image block is
@@ -126,9 +126,10 @@ func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolRes
 				content = syntheticEmpty
 			}
 			userMsg := &kiroproto.HistoryUserInputMessage{
-				Content: content,
-				Origin:  kiroproto.OriginKiroCLI,
-				Images:  images,
+				Content:   content,
+				Origin:    kiroproto.OriginKiroCLI,
+				Images:    attached.images,
+				Documents: attached.documents,
 			}
 			// Reorder tool results to match the preceding assistant's tool_use order.
 			if len(toolResults) > 1 && i > 0 && msgs[i-1].Role == "assistant" {

@@ -108,8 +108,15 @@ func upstreamCallError(err error, requestedModel string) streamFinalError {
 		return final
 	}
 	msg := capUpstreamMessage(ue.Message, "upstream rejected the request")
-	if ue.Reason == "INVALID_MODEL_ID" {
+	switch ue.Reason {
+	case "INVALID_MODEL_ID":
 		msg = fmt.Sprintf("model %q is not available for this Kiro account or organization", requestedModel)
+	// Claude Code recognizes the Anthropic wording of these two and tells the
+	// user how to get the conversation going again.
+	case "DOCUMENT_PASSWORD_PROTECTED":
+		msg = "The PDF specified is password protected."
+	case "DOCUMENT_MAXIMUM_PAGES_EXCEEDED":
+		msg = "A maximum of 100 PDF pages may be provided."
 	}
 	return newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, msg)
 }
