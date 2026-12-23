@@ -20,6 +20,7 @@ Just set `ANTHROPIC_BASE_URL` from any Anthropic API client (e.g., Claude Code) 
 - **Prompt Caching** — Converts Anthropic tool-level `cache_control` to Kiro `cachePoint`
 - **Truncation detection** — Automatically injects a notice into the next request when a response is truncated
 - **Retry** — Exponential backoff retry for 403 (token expiry), 429, and 5xx errors. Also retries thinking-only (empty visible) responses
+- **Upstream error translation** — A final Kiro error is returned with the matching Anthropic status and error type instead of a blanket 502: a model the account cannot use (`INVALID_MODEL_ID`) and other validation errors become 400 `invalid_request_error`, 401/403 become `authentication_error`/`permission_error`, and 429 becomes `rate_limit_error` (with `Retry-After` when Kiro sends it). 5xx, 408/409, a 200 carrying an exception envelope and network failures stay 502, so clients keep retrying only what can succeed
 - **API key auth** — Optional access restriction for the proxy itself
 - **CORS** — Allows requests from localhost origins
 - **File logging** — Write structured logs (OTel JSON Lines) to a rotating file via [lumberjack](https://github.com/natefinch/lumberjack). Defaults optimized for coding agent consumption (10 MB, uncompressed)

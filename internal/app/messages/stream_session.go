@@ -207,6 +207,9 @@ func (s *streamSession) WriteFinalError(final streamFinalError, writePromoted fu
 	}
 	body = append(body, '\n')
 	s.w.Header().Set("Content-Type", "application/json")
+	if final.retryAfter != "" {
+		s.w.Header().Set("Retry-After", final.retryAfter)
+	}
 	s.w.WriteHeader(final.status)
 	_, writeErr := s.writeSocketLocked(body)
 	s.finalized = true

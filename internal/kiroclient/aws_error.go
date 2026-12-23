@@ -16,6 +16,23 @@ type UpstreamError struct {
 	ContentType string // Content-Type header value
 	Exception   string // AWS exception class (normalized, may be "")
 	Body        string // response body (up to 8 KiB)
+	Message     string // AWS error "message" field (may be "")
+	Reason      string // AWS error "reason" field, e.g. INVALID_MODEL_ID (may be "")
+	RetryAfter  string // Retry-After header of a 429/5xx response (may be "")
+}
+
+// newUpstreamError builds an UpstreamError from an error response, parsing
+// the AWS exception type, message and reason out of the body.
+func newUpstreamError(status int, header http.Header, body string) *UpstreamError {
+	message, reason := parseAWSErrorDetails(body)
+	return &UpstreamError{
+		Status:      status,
+		ContentType: header.Get("Content-Type"),
+		Exception:   resolveAWSException(body, header),
+		Body:        body,
+		Message:     message,
+		Reason:      reason,
+	}
 }
 
 func (e *UpstreamError) Error() string {
@@ -47,6 +64,28 @@ func parseAWSExceptionType(body string) string {
 		t = m.Code
 	}
 	return normalizeAWSExceptionType(t)
+}
+
+// parseAWSErrorDetails extracts the "message" (or "Message") and "reason"
+// fields from an AWS JSON error body. Returns empty strings if the body
+// cannot be parsed.
+func parseAWSErrorDetails(body string) (message, reason string) {
+	if body == "" {
+		return "", ""
+	}
+	var m struct {
+		Message1 string `json:"message"`
+		Message2 string `json:"Message"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		return "", ""
+	}
+	message = m.Message1
+	if message == "" {
+		message = m.Message2
+	}
+	return message, m.Reason
 }
 
 // isRetryableAWSException reports whether an AWS exception type is transient
