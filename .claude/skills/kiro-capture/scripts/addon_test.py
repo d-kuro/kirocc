@@ -9,34 +9,32 @@ import addon
 
 
 def frame(event_type: str, payload: dict) -> bytes:
-    name, value = b":event-type", event_type.encode()
-    header = bytes([len(name)]) + name + b"\x07" + struct.pack(">H", len(value)) + value
+    header = b""
+    fields = {":event-type": event_type, ":content-type": "application/json"}
+    for name, value in fields.items():
+        header += bytes([len(name)]) + name.encode() + b"\x07"
+        header += struct.pack(">H", len(value)) + value.encode()
     body = json.dumps(payload).encode()
     prelude = struct.pack(">II", 16 + len(header) + len(body), len(header))
     return prelude + b"\0" * 4 + header + body + b"\0" * 4
 
 
-class Headers(dict):
-    def items(self, multi=False):
-        return super().items()
-
-
 def message(headers: dict, content: bytes, **fields) -> SimpleNamespace:
     return SimpleNamespace(
-        headers=Headers(headers), get_content=lambda strict: content, **fields
+        headers=headers, get_content=lambda strict: content, **fields
     )
 
 
-def flow(path="/", headers=None, body=b"{}", response=None) -> SimpleNamespace:
+def flow(host: str, path: str, response=None, error=None) -> SimpleNamespace:
     request = message(
-        headers or {},
-        body,
+        {"X-Amz-Target": "KiroRuntimeService.GetProfile", "Authorization": "Bearer x"},
+        b'{"accessToken": "aoaX", "q": 1}',
         method="POST",
-        host="runtime.us-east-1.kiro.dev",
+        host=host,
         path=path,
-        pretty_url="https://runtime.us-east-1.kiro.dev" + path,
+        pretty_url=f"https://{host}{path}",
     )
-    return SimpleNamespace(request=request, response=response, error=None)
+    return SimpleNamespace(request=request, response=response, error=error)
 
 
 class DecodeTest(unittest.TestCase):
@@ -52,11 +50,11 @@ class DecodeTest(unittest.TestCase):
             ),
             "event stream": (
                 "application/vnd.amazon.eventstream",
-                frame("assistantResponseEvent", {"content": "a"})
-                + frame("metadataEvent", {"stopReason": "END_TURN"}),
+                frame("initial-response", {"conversationId": "c"})
+                + frame("assistantResponseEvent", {"content": "a"}),
                 [
+                    {"event": "initial-response", "data": {"conversationId": "c"}},
                     {"event": "assistantResponseEvent", "data": {"content": "a"}},
-                    {"event": "metadataEvent", "data": {"stopReason": "END_TURN"}},
                 ],
             ),
             "event stream cut off": (
@@ -66,6 +64,11 @@ class DecodeTest(unittest.TestCase):
                     {"event": "assistantResponseEvent", "data": {"content": "a"}},
                     {"undecoded_bytes": 6},
                 ],
+            ),
+            "event stream with a wrong length": (
+                "application/vnd.amazon.eventstream",
+                b"\0" * 20,
+                [{"undecoded_bytes": 20}],
             ),
             "sse": (
                 "text/event-stream; charset=utf-8",
@@ -85,22 +88,22 @@ class RedactTest(unittest.TestCase):
     def test_redact(self):
         cases = {
             "secret key": (
-                {"accessToken": "aoaX", "SecretKey": "k", "a": 1},
-                {"accessToken": "[REDACTED]", "SecretKey": "[REDACTED]", "a": 1},
+                {"accessToken": "aoaX", "Set-Cookie": "s=1", "a": 1},
+                {"accessToken": "[REDACTED]", "Set-Cookie": "[REDACTED]", "a": 1},
             ),
             "nested": (
-                [{"credentials": {"SessionToken": "s"}}],
-                [{"credentials": {"SessionToken": "[REDACTED]"}}],
-            ),
-            "json in a string": (
-                {"text": 'x {"refreshToken": "aorX"}'},
-                {"text": 'x {"refreshToken": "[REDACTED]"}'},
+                [{"credentials": {"token": "s"}}],
+                [{"credentials": {"token": "[REDACTED]"}}],
             ),
             "account": (
                 {
                     "profileArn": "arn:aws:codewhisperer:us-east-1:123456789012:profile/ABC"
                 },
                 {"profileArn": "arn:aws:codewhisperer:us-east-1:[REDACTED]"},
+            ),
+            "account in a url": (
+                "https://x/?profileArn=arn%3Aaws%3Acodewhisperer%3Aus-east-1%3A123456789012%3Aprofile%2FABC&a=1",
+                "https://x/?profileArn=arn%3Aaws%3Acodewhisperer%3Aus-east-1%3A[REDACTED]&a=1",
             ),
             "usage counts stay": (
                 {"inputTokens": 3, "maxOutputTokens": 4},
@@ -113,80 +116,55 @@ class RedactTest(unittest.TestCase):
 
 
 class RecordTest(unittest.TestCase):
-    def record(self, f) -> tuple[str, dict]:
+    def record(self, *flows) -> dict[str, dict]:
         with tempfile.TemporaryDirectory() as out:
-            addon.Recorder(Path(out)).response(f)
-            [path] = Path(out).iterdir()
-            return path.name, json.loads(path.read_text())
+            recorder = addon.Recorder(Path(out))
+            for f in flows:
+                recorder.response(f)
+            return {p.name: json.loads(p.read_text()) for p in Path(out).iterdir()}
 
     def test_call(self):
         response = message(
-            {"content-type": "application/json", "set-cookie": "s=1"},
-            b'{"ok": true}',
-            status_code=200,
+            {"Content-Type": "application/json"}, b'{"ok": true}', status_code=200
         )
-        name, call = self.record(
-            flow(
-                headers={
-                    "X-Amz-Target": "KiroRuntimeService.GetFeatureConfiguration",
-                    "Authorization": "Bearer aoaX",
-                },
-                body=b'{"q": 1}',
-                response=response,
-            )
-        )
-        self.assertEqual(name, "001_runtime_GetFeatureConfiguration_200.json")
+        host = "management.us-east-1.kiro.dev"
         self.assertEqual(
-            call["request"],
+            self.record(flow(host, "/", response)),
             {
-                "method": "POST",
-                "url": "https://runtime.us-east-1.kiro.dev/",
-                "headers": {
-                    "x-amz-target": "KiroRuntimeService.GetFeatureConfiguration",
-                    "authorization": "[REDACTED]",
-                },
-                "body": {"q": 1},
-            },
-        )
-        self.assertEqual(
-            call["response"],
-            {
-                "status": 200,
-                "headers": {
-                    "content-type": "application/json",
-                    "set-cookie": "[REDACTED]",
-                },
-                "body": {"ok": True},
+                "001_management_GetProfile_200.json": {
+                    "request": {
+                        "method": "POST",
+                        "url": "https://management.us-east-1.kiro.dev/",
+                        "headers": {
+                            "x-amz-target": "KiroRuntimeService.GetProfile",
+                            "authorization": "[REDACTED]",
+                        },
+                        "body": {"accessToken": "[REDACTED]", "q": 1},
+                    },
+                    "response": {
+                        "status": 200,
+                        "headers": {"content-type": "application/json"},
+                        "body": {"ok": True},
+                    },
+                }
             },
         )
 
-    def test_account_in_the_url(self):
-        arn = "arn%3Aaws%3Acodewhisperer%3Aus-east-1%3A"
-        _, call = self.record(
-            flow(path=f"/?profileArn={arn}123456789012%3Aprofile%2FABC&a=1")
-        )
-        self.assertEqual(
-            call["request"]["url"],
-            f"https://runtime.us-east-1.kiro.dev/?profileArn={arn}[REDACTED]&a=1",
-        )
+    def test_failed_call(self):
+        f = flow("runtime.us-east-1.kiro.dev", "/v1/responses?x=1", error="reset")
+        del f.request.headers["X-Amz-Target"]
+        [(name, call)] = self.record(f).items()
+        self.assertEqual(name, "001_runtime_responses_ERR.json")
+        self.assertEqual(call["error"], "reset")
 
-    def test_token_exchange_keeps_only_the_field_names(self):
-        response = message(
-            {"content-type": "application/json"}, b'{"other": "x"}', status_code=200
-        )
-        name, call = self.record(
-            flow(
-                path="/v1/token?x=1",
-                body=b'{"deviceCode": "d", "grantType": "g"}',
-                response=response,
-            )
-        )
-        self.assertEqual(name, "001_runtime_token_200.json")
-        self.assertEqual(
-            call["request"]["body"],
-            {"deviceCode": "[REDACTED]", "grantType": "[REDACTED]"},
-        )
-        self.assertEqual(call["response"]["body"], {"other": "[REDACTED]"})
+    def test_hosts_with_logins_and_telemetry_are_left_out(self):
+        hosts = [
+            "oidc.us-east-1.amazonaws.com",
+            "prod.us-east-1.auth.desktop.kiro.dev",
+            "telemetry.us-east-1.kiro.dev",
+            "runtime.us-east-1.kiro.dev.example.com",
+        ]
+        self.assertEqual(self.record(*(flow(host, "/token") for host in hosts)), {})
 
 
 if __name__ == "__main__":

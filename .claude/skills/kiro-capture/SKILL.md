@@ -1,11 +1,11 @@
 ---
 name: kiro-capture
-description: Record the HTTPS calls of kiro-cli (V3 and V2 engines) and of kirocc, and compare the two wire formats. Use when a new kiro-cli version is out, or to check what kiro-cli sends to Kiro and what comes back.
+description: Record the Kiro API calls of kiro-cli (V3 and V2 engines) and of kirocc, and compare the two wire formats. Use when a new kiro-cli version is out, or to check what kiro-cli sends to Kiro and what comes back.
 ---
 
 # kiro-capture
 
-`scripts/capture.sh` runs a command behind mitmproxy and writes one JSON file per HTTPS call to a new or empty directory.
+`scripts/capture.sh` runs a command behind mitmproxy and writes one JSON file per Kiro API call to a new or empty directory. `scripts/compare.sh` compares two of these directories.
 
 The files have no credentials and no account ID. They still have prompts, local paths and model IDs that only your organization sees. Keep them in `_docs/`, which git ignores. Do not copy their values into code, tests, commits or PRs.
 
@@ -25,10 +25,9 @@ chat=(kiro-cli chat --no-interactive --trust-tools=fs_read --model claude-haiku-
 
 "$capture" "$out/v3" "${chat[@]}" --v3 "$prompt"
 "$capture" --gar "$out/v3-gar" "${chat[@]}" --v3 "$prompt"
-"$capture" "$out/v2" "${chat[@]}" --v2 "$prompt"
 
 "$capture" "$out/kirocc" "$kirocc" -port 3457 &
-sleep 5
+curl -sf --retry 20 --retry-connrefused --retry-delay 1 http://localhost:3457/health
 env -u CLAUDECODE ANTHROPIC_BASE_URL=http://localhost:3457 ANTHROPIC_AUTH_TOKEN=x \
   claude -p --setting-sources '' --model claude-haiku-5-5 --allowedTools Read -- "$prompt"
 pkill -f "$kirocc -port 3457"
@@ -36,35 +35,30 @@ pkill -f "$kirocc -port 3457"
 
 The V3 engine has two model APIs. If Kiro's rollout flag is on for the account, it calls `/v1/responses`. Otherwise it calls `GenerateAssistantResponse`, the API that kirocc uses. `--gar` turns the flag off in the proxy, so compare kirocc with that run.
 
-For behavior that only the TUI has, run the same command without `--no-interactive` in a terminal pane. The capture ends when kiro-cli exits.
+For the V2 engine, use `--v2` instead of `--v3`. For behavior that only the TUI has, run the same command without `--no-interactive` in a terminal pane. The capture ends when kiro-cli exits.
 
-`mitmdump.log` lists the TLS failures. A failure for `telemetry.<region>.kiro.dev` is normal.
+Only calls to `runtime.<region>.kiro.dev` and `management.<region>.kiro.dev` are recorded. `mitmdump.log` names every host, and TLS failures for `telemetry.<region>.kiro.dev` in it are normal. If a new kiro-cli version calls a model on another host, add that host to `HOSTS` in `scripts/addon.py`, check that `SECRET_NAMES` covers its credentials, and capture again. Test changes with `python3 -B scripts/addon_test.py`.
 
 ## 2. Compare
 
-File names are `NNN_<host>_<operation>_<status>.json`. In a streamed response, `.response.body` is a list of `{event, data}`.
-
-`$out` is the directory from step 1.
+From the root of the repository:
 
 ```bash
-shape() { jq -r '.request | [paths(scalars | true) | map(if type == "number" then "[]" else . end) | join(".")] | unique[]' "$1" | grep -v inputSchema; }
-events() { jq -r '.response.body[] | .event // .data.type? // .data' "$1" | sort | uniq -c; }
-last() { ls "$out/$1"/*_"${2:-GenerateAssistantResponse}"_200.json | tail -1; }
+compare=.claude/skills/kiro-capture/scripts/compare.sh
+new=_docs/capture/v<version>
+old=_docs/capture/v<previous version>
 
-diff <(shape "$(last v3-gar)") <(shape "$(last kirocc)")
-diff <(jq -S .request.headers "$(last v3-gar)") <(jq -S .request.headers "$(last kirocc)")
-events "$(last v3-gar)"
-events "$(last v3 responses)"
+"$compare" "$new/v3-gar" "$new/kirocc"
+"$compare" "$old/v3-gar" "$new/v3-gar"
+"$compare" "$old/v3" "$new/v3" responses
 ```
 
-`shape` leaves out the tool schemas, because each client has its own tools.
+The script shows only the names of the fields in the bodies. Read the values with `jq` from the files that it names.
 
-Compare with the captures of the previous kiro-cli version in the same way.
+Two captures of the same version can differ. In one of three runs of 3.14.0, V3 left out `reasoning`. Capture again before you report a difference between versions.
 
 A field that kiro-cli sends is often optional. Before you change kirocc, send a request with and without the field and compare the reply, the credits and the cache use.
 
 ## 3. Report
 
 Write `_docs/capture/v<version>_comparison_<YYYYMMDD>.md` in the format of the newest report there. Start with the conclusion and what kirocc must change. Then give the differences in a table and the evidence for each one.
-
-If a new response field looks like a credential, add its name to `SECRET_KEYS` in `scripts/addon.py`, and capture again. Run the tests with `cd scripts && python3 -B -m unittest addon_test`.
