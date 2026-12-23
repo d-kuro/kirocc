@@ -51,13 +51,14 @@ func DeduplicateToolCalls(calls []ToolCall) []ToolCall {
 	return result
 }
 
-// normalizeJSON re-marshals JSON to normalize whitespace for comparison.
+// normalizeJSON re-marshals JSON to normalize whitespace and key order for
+// comparison.
 func normalizeJSON(s string) string {
 	var v any
 	if err := json.Unmarshal([]byte(s), &v); err != nil {
 		return s
 	}
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return s
 	}

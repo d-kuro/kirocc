@@ -52,12 +52,7 @@ func newE2EServerWithWebSearch(t *testing.T, client kiroclient.Client, p websear
 // webSearchCallEvents is an executor round that calls the synthetic web search
 // tool with a real query.
 func webSearchCallEvents(query string) []any {
-	return []any{
-		"toolUseEvent", mustJSON(map[string]any{
-			"name": "web_search", "toolUseId": "ws-call-1",
-			"input": `{"query":"` + query + `"}`, "stop": true,
-		}),
-	}
+	return toolUseEvent("ws-call-1", "web_search", `{"query":"`+query+`"}`)
 }
 
 // The full loop: executor calls web_search → the proxy runs the search → the

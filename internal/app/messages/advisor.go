@@ -240,23 +240,26 @@ func (o *serverToolOrchestrator) buildAdvisorPayload(msgs []anthropic.Message) (
 	return payload, err
 }
 
-// appendAdvisorMessages records the advisor round in the working conversation.
-// The result text matches what reqconv.ServerToolResultText produces when the
-// same round is replayed from client-supplied history, so the executor sees an
-// identical rendering either way.
-func (o *serverToolOrchestrator) appendAdvisorMessages(msgs []anthropic.Message, srvToolUseID string, outcome advisorOutcome, reasoning []anthropic.ContentBlock) []anthropic.Message {
-	var resultText string
-	var isError bool
+// answerAdvisor consults the advisor for one call. The result text matches what
+// reqconv.ServerToolResultText produces when the same round is replayed from
+// client-supplied history, so the executor sees an identical rendering either way.
+func (o *serverToolOrchestrator) answerAdvisor(ctx context.Context, r *serverToolRound, id string) serverToolAnswer {
+	input := map[string]any{}
+	r.out.WriteServerToolUse(id, o.advCtx.ToolName, input)
+	outcome := o.consultAdvisor(ctx, r.short, r.index, r.msgs)
+	// Advisor tokens are reported separately in usage.iterations[], but its
+	// credits are real spend and fold into the round totals.
+	r.totals.add(0, 0, outcome.credits, outcome.hasCredits)
+
 	if outcome.errorCode != "" {
-		isError = true
-		resultText = reqconv.ServerToolResultText(anthropic.ContentBlock{
-			Type: anthropic.BlockTypeAdvisorToolResult,
-			Content: anthropic.MessageContent{Blocks: []anthropic.ContentBlock{
-				{Type: anthropic.BlockTypeAdvisorResultError, ErrorCode: outcome.errorCode},
-			}},
-		})
-	} else {
-		resultText = outcome.text
+		r.out.WriteServerToolResult(respconv.AdvisorErrorBlock(id, outcome.errorCode))
+		return failedAnswer(input, anthropic.BlockTypeAdvisorResultError, outcome.errorCode)
 	}
-	return appendServerToolRound(msgs, srvToolUseID, advisor.KiroToolName, map[string]any{}, resultText, isError, reasoning)
+	r.out.WriteServerToolResult(respconv.AdvisorResultBlock(id, outcome.text, outcome.stopReason))
+	r.out.AddAdvisorIteration(respconv.AdvisorIteration{
+		Model:        o.advCtx.ResponseModel,
+		InputTokens:  outcome.inputTokens,
+		OutputTokens: outcome.outputTokens,
+	})
+	return serverToolAnswer{input: input, text: outcome.text}
 }

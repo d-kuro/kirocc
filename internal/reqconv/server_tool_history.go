@@ -23,6 +23,9 @@ import (
 //	user:      tool_result(s) answering those calls
 //	assistant: <blocks after the last server tool result>
 //
+// The client's own tool calls move to the last assistant message, because the
+// user message that follows answers them.
+//
 // Messages without server tool results pass through untouched.
 func ExpandServerToolResults(msgs []anthropic.Message) []anthropic.Message {
 	// Single pass with lazy allocation: the common case is a history with no
@@ -63,14 +66,15 @@ func messageHasServerToolResult(msg anthropic.Message) bool {
 }
 
 // expandAssistantMessage splits one assistant message into the alternating run
-// described on ExpandServerToolResults. Blocks are emitted in their original
-// order; a server tool result closes the current assistant segment and opens a
+// described on ExpandServerToolResults. Blocks other than client tool calls are
+// emitted in their original order; a server tool result closes the current assistant segment and opens a
 // user segment.
 func expandAssistantMessage(msg anthropic.Message) []anthropic.Message {
 	var (
-		out       []anthropic.Message
-		assistant []anthropic.ContentBlock
-		results   []anthropic.ContentBlock
+		out         []anthropic.Message
+		assistant   []anthropic.ContentBlock
+		results     []anthropic.ContentBlock
+		clientCalls []anthropic.ContentBlock
 	)
 
 	flush := func() {
@@ -91,6 +95,10 @@ func expandAssistantMessage(msg anthropic.Message) []anthropic.Message {
 	}
 
 	for _, b := range msg.Content.Blocks {
+		if b.Type == anthropic.BlockTypeToolUse {
+			clientCalls = append(clientCalls, b)
+			continue
+		}
 		if !b.IsServerToolResult() {
 			// A block following a pending result starts the next assistant
 			// segment, so the pending pair must be emitted first.
@@ -106,6 +114,12 @@ func expandAssistantMessage(msg anthropic.Message) []anthropic.Message {
 			Content:   anthropic.MessageContent{Text: ServerToolResultText(b)},
 			IsError:   serverToolResultIsError(b),
 		})
+	}
+	if len(clientCalls) > 0 {
+		if len(results) > 0 {
+			flush()
+		}
+		assistant = append(assistant, clientCalls...)
 	}
 	flush()
 

@@ -18,7 +18,7 @@ Just set `ANTHROPIC_BASE_URL` from any Anthropic API client (e.g., Claude Code) 
 - **PDF input** — Passes base64 PDFs to Kiro, from user messages and from tool results such as Claude Code's `Read`. See [Documents](#documents)
 - **Tool Search** — Proxy-side implementation of Anthropic's [Tool Search Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool). Supports `tool_search_tool_regex_20251119` and `tool_search_tool_bm25_20251119` with `defer_loading` for on-demand tool discovery
 - **Web Search** — Opt-in proxy-side implementation of Anthropic's [web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) (`web_search_20250305`), which Claude Code's `WebSearch` uses. Kiro has no web search, so the search runs here against Brave, Tavily, Exa or your own endpoint (`-web-search-provider`). Without a provider a request carrying the tool is refused rather than answered without the search
-- **Prompt Caching** — Kiro caches prompts automatically. Anthropic `cache_control` is accepted but has no effect
+- **Prompt Caching** — Kiro caches prompts automatically. Anthropic `cache_control` is accepted but has no effect. A `max_tokens: 0` request, which fills the cache without a reply on the Anthropic API, is refused with a 400 because Kiro always replies
 - **Truncation detection** — Automatically injects a notice into the next request when a response is truncated
 - **Retry** — Exponential backoff retry for 403 (token expiry), 429, and 5xx errors. Also retries thinking-only (empty visible) responses
 - **Upstream error translation** — A final Kiro error is returned with the matching Anthropic status and error type instead of a blanket 502: a model the account cannot use (`INVALID_MODEL_ID`) and other validation errors become 400 `invalid_request_error`, 401/403 become `authentication_error`/`permission_error`, and 429 becomes `rate_limit_error` (with `Retry-After` when Kiro sends it). 5xx, 408/409, a 200 carrying an exception envelope and network failures stay 502, so clients keep retrying only what can succeed
@@ -309,7 +309,7 @@ flowchart TB
    - Extracts system prompt and places it as a history entry pair
    - Reorders tool results to match the preceding assistant's tool_use order
    - Forwards thinking and reasoning effort natively as `additionalModelRequestFields.thinking` and `.output_config.effort` at the request root (sibling of `conversationState`), limited to the values each model accepts
-   - Forwards `max_tokens` as `additionalModelRequestFields.max_tokens` on the Claude models that accept it (4.6 and later), so Kiro stops generating at the limit
+   - Forwards `max_tokens` as `additionalModelRequestFields.max_tokens` on the Claude models that accept it (4.6 and later), so Kiro stops generating at the limit. The rounds of a server-side tool loop share one limit. Kiro sends no output token count, so kirocc estimates what each round used from its visible output
 6. Kiro API returns an AWS Event Stream (binary frames)
 7. Response conversion pipeline:
    - Parses binary event stream frames
@@ -431,7 +431,7 @@ The Kiro backend does not support Anthropic's [Tool Search Tool](https://platfor
 3. Proxy injects a `ToolSearch` tool definition that Kiro can understand
 4. When the model calls `ToolSearch`, the proxy intercepts the tool_use:
    - Executes regex or BM25 search against deferred tools
-   - Emits `server_tool_use` + `tool_search_tool_result` SSE events to the client
+   - Emits `server_tool_use` + `tool_search_tool_result` SSE events to the client, one pair for each distinct call if the model makes several in one turn
    - Promotes discovered tools to active and rebuilds the Kiro request
    - Calls Kiro again with the updated tool list (up to 3 rounds)
 5. When the model calls a regular tool or produces text, the response is forwarded to the client
@@ -451,7 +451,7 @@ kirocc runs the search itself, structured like Tool Search above:
 2. Proxy filters it out of the tools Kiro sees and injects a `web_search` tool with a real `query` parameter — a server-side definition carries no `input_schema`, so passing it through leaves the model calling the tool with an empty input and the query never arrives
 3. When the model calls `web_search`, the proxy intercepts the tool_use:
    - Runs the query against the configured provider, applying the definition's domain filters to the results as well as passing them to providers that support them
-   - Emits `server_tool_use` + `web_search_tool_result` SSE events to the client
+   - Emits `server_tool_use` + `web_search_tool_result` SSE events to the client, one pair for each distinct call if the model makes several in one turn
    - Feeds the results back as a tool result and calls Kiro again so the model can answer from them
 4. Failures come back as `web_search_tool_result_error` (`too_many_requests`, `query_too_long`, `invalid_tool_input`, `max_uses_exceeded`, `unavailable`) rather than failing the request
 

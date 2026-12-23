@@ -161,6 +161,11 @@ func decodeResponse(t *testing.T, resp *http.Response) map[string]any {
 	return out
 }
 
+// toolUseEvent is a complete call of one tool.
+func toolUseEvent(id, name, input string) []any {
+	return []any{"toolUseEvent", mustJSON(map[string]any{"name": name, "toolUseId": id, "input": input, "stop": true})}
+}
+
 // textEvents is a scripted upstream round emitting a single text response.
 func textEvents(text string) []any {
 	return []any{

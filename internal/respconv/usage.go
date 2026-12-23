@@ -18,7 +18,8 @@ func hasUsableTokenCounts(inputTokens, outputTokens int) bool {
 }
 
 // resolvedUsage returns the best available input and output token counts.
-// Priority: metadata/metering > pre-counted (tiktoken) > contextUsage estimate > 0.
+// Priority: metadata/metering > pre-counted (tiktoken) > contextUsage estimate. The
+// output is estimated even when nothing tells the input.
 func (a *responseAccumulator) resolvedUsage() (inputTokens, outputTokens int) {
 	if hasUsableTokenCounts(a.InputTokens, a.OutputTokens) {
 		return a.InputTokens, a.OutputTokens
@@ -33,7 +34,7 @@ func (a *responseAccumulator) resolvedUsage() (inputTokens, outputTokens int) {
 		estInput := max(0, total-estOutput)
 		return estInput, estOutput
 	}
-	return 0, 0
+	return 0, a.estimatedOutputTokens()
 }
 
 // UsageMap builds an Anthropic-compatible usage map from the given token counts.

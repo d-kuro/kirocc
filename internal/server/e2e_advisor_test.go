@@ -19,11 +19,7 @@ const advisorNonStreamingRequest = `{
 
 // advisorCallEvents is an executor round that calls the synthetic advisor tool.
 func advisorCallEvents() []any {
-	return []any{
-		"toolUseEvent", mustJSON(map[string]any{
-			"name": "advisor", "toolUseId": "advisor-call-1", "input": `{}`, "stop": true,
-		}),
-	}
+	return toolUseEvent("advisor-call-1", "advisor", `{}`)
 }
 
 func advisorAdviceEvents(text string) []any {

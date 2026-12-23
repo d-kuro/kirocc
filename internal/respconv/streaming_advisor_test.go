@@ -9,11 +9,11 @@ import (
 	"github.com/d-kuro/kirocc/internal/anthropic"
 )
 
-func TestWriteAdvisorResult(t *testing.T) {
+func TestWriteServerToolResult_Advisor(t *testing.T) {
 	w := httptest.NewRecorder()
 	sw := NewSSEWriter(context.Background(), w, "claude-sonnet-4.6", 200000, nil, 0, 0)
 
-	sw.WriteAdvisorResult("srvtoolu_1", "Take the contract-first approach.", "end_turn")
+	sw.WriteServerToolResult(AdvisorResultBlock("srvtoolu_1", "Take the contract-first approach.", "end_turn"))
 
 	body := w.Body.String()
 	for _, want := range []string{
@@ -33,11 +33,11 @@ func TestWriteAdvisorResult(t *testing.T) {
 	}
 }
 
-func TestWriteAdvisorError(t *testing.T) {
+func TestWriteServerToolResult_AdvisorError(t *testing.T) {
 	w := httptest.NewRecorder()
 	sw := NewSSEWriter(context.Background(), w, "claude-sonnet-4.6", 200000, nil, 0, 0)
 
-	sw.WriteAdvisorError("srvtoolu_2", anthropic.AdvisorErrorMaxUsesExceeded)
+	sw.WriteServerToolResult(AdvisorErrorBlock("srvtoolu_2", anthropic.AdvisorErrorMaxUsesExceeded))
 
 	body := w.Body.String()
 	for _, want := range []string{
@@ -58,7 +58,7 @@ func TestFinishIncludesAdvisorIterations(t *testing.T) {
 	w := httptest.NewRecorder()
 	sw := NewSSEWriter(context.Background(), w, "claude-sonnet-4.6", 200000, nil, 0, 0)
 
-	sw.AddAdvisorIteration("claude-opus-5", 1200, 340)
+	sw.AddAdvisorIteration(AdvisorIteration{Model: "claude-opus-5", InputTokens: 1200, OutputTokens: 340})
 	if err := sw.Finish(); err != nil {
 		t.Fatalf("Finish: %v", err)
 	}

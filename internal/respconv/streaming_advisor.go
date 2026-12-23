@@ -61,25 +61,9 @@ func AdvisorErrorBlock(toolUseID, errorCode string) map[string]any {
 	}
 }
 
-// WriteAdvisorResult writes an advisor_tool_result content block carrying the
-// advisor's guidance.
-func (s *SSEWriter) WriteAdvisorResult(toolUseID, text, stopReason string) {
-	s.writeBlock(AdvisorResultBlock(toolUseID, text, stopReason), nil)
-}
-
-// WriteAdvisorError writes an advisor_tool_result content block carrying an
-// advisor error code.
-func (s *SSEWriter) WriteAdvisorError(toolUseID, errorCode string) {
-	s.writeBlock(AdvisorErrorBlock(toolUseID, errorCode), nil)
-}
-
 // AddAdvisorIteration records one advisor consultation's usage for the final
 // message_delta. Stored on the writer, not the accumulator, so it survives
 // per-round ResetAccumulator calls.
-func (s *SSEWriter) AddAdvisorIteration(model string, inputTokens, outputTokens int) {
-	s.advisorIterations = append(s.advisorIterations, AdvisorIteration{
-		Model:        model,
-		InputTokens:  inputTokens,
-		OutputTokens: outputTokens,
-	})
+func (s *SSEWriter) AddAdvisorIteration(iteration AdvisorIteration) {
+	s.advisorIterations = append(s.advisorIterations, iteration)
 }

@@ -35,6 +35,14 @@ func TestDeduplicateToolCalls(t *testing.T) {
 			wantLen: 1,
 		},
 		{
+			name: "name_args_dedup_other_key_order",
+			calls: []ToolCall{
+				{ID: "1", Name: "a", Input: `{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6}`},
+				{ID: "2", Name: "a", Input: `{"f":6,"e":5,"d":4,"c":3,"b":2,"a":1}`},
+			},
+			wantLen: 1,
+		},
+		{
 			name:    "empty",
 			calls:   nil,
 			wantLen: 0,

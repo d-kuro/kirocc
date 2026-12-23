@@ -39,13 +39,17 @@ func (n *NonStreamingAccumulator) ProcessEvent(e kiroproto.Event) EventDelta {
 }
 
 // HasToolUse reports whether a client-visible tool call was recorded.
-// Dropped server-tool calls are excluded.
+// Server tool calls are excluded.
 func (n *NonStreamingAccumulator) HasToolUse() bool { return n.acc.HasToolUse }
 
-// SetDropToolNames sets the tool names to filter from accumulator recording.
-func (n *NonStreamingAccumulator) SetDropToolNames(names ...string) {
-	n.acc.setDropToolNames(names)
+// SetServerToolNames sets the Kiro names of the tools that the proxy runs itself.
+func (n *NonStreamingAccumulator) SetServerToolNames(names []string) {
+	n.acc.serverToolNames = names
 }
+
+// ServerToolCalls returns the recorded calls of the tools set by
+// SetServerToolNames.
+func (n *NonStreamingAccumulator) ServerToolCalls() []ToolCall { return n.acc.ServerToolCalls }
 
 // SetToolNameMap sets the short→original tool name map for response remapping.
 func (n *NonStreamingAccumulator) SetToolNameMap(m map[string]string) {

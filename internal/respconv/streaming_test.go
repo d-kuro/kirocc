@@ -729,8 +729,8 @@ func TestSSEWriter_FlushHeldContent(t *testing.T) {
 				sw.HandleEvent(e)
 			}
 			sw.FlushHeldContent()
-			sw.WriteServerToolUse("srvtoolu_1", "tool_search", `{"query":"x"}`)
-			sw.WriteToolSearchResult("srvtoolu_1", []string{"Read"})
+			sw.WriteServerToolUse("srvtoolu_1", "tool_search", map[string]any{"query": "x"})
+			sw.WriteServerToolResult(ToolSearchResultBlock("srvtoolu_1", []string{"Read"}))
 			if tt.nextRound != "" {
 				sw.ResetAccumulator(200000, tt.stop, 0, 0)
 				sw.HandleEvent(kiroproto.Event{Type: kiroproto.EventAssistantResponse, Content: tt.nextRound})
