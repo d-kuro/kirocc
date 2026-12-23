@@ -139,14 +139,11 @@ func (s *SSEWriter) HandleEvent(e kiroproto.Event) bool {
 		}
 
 	case kiroproto.EventToolUse:
-		if d.ThinkingDelta != "" {
-			s.writeThinkingDelta(d)
+		s.writeHeldContent(d.TextDelta, d.ThinkingDelta)
+		if !d.ToolStop {
 			if d.StopSignal {
 				return s.stopOrDrain()
 			}
-			return false
-		}
-		if !d.ToolStop {
 			return false
 		}
 		s.ensureStarted()
@@ -240,12 +237,11 @@ func (s *SSEWriter) Finish() error {
 	return s.writeErr
 }
 
-// flushHeldContent ends the round's content before a server tool block. The
-// accumulator may still hold a partial <thinking> tag or stop-sequence prefix,
-// which ResetAccumulator would discard. Blobs that arrived after the held
-// content stay pending so the content keeps its place in the open block.
-func (s *SSEWriter) flushHeldContent() {
-	textDelta, thinkingDelta := s.acc.FinalizeStream()
+// writeHeldContent writes content that the accumulator held for a partial
+// <thinking> tag or stop-sequence prefix, ahead of the tool block that ends it.
+// Blobs that arrived after the held content stay pending so the content keeps
+// its place in the open block.
+func (s *SSEWriter) writeHeldContent(textDelta, thinkingDelta string) {
 	if textDelta == "" && thinkingDelta == "" {
 		return
 	}
@@ -260,6 +256,7 @@ func (s *SSEWriter) writeHeldDeltas(textDelta, thinkingDelta string) {
 		s.writeThinkingDelta(EventDelta{ThinkingDelta: thinkingDelta})
 	}
 	if textDelta != "" {
+		s.ensureStarted()
 		s.fireVisibleOutput()
 		s.switchBlock(anthropic.BlockTypeText)
 		s.writeDelta("text_delta", "text", textDelta)

@@ -141,7 +141,8 @@ func (a *responseAccumulator) accumulateThinking(thought string, d *EventDelta) 
 // FinalizeStream flushes thinking tags and stop sequence buffers, routing any
 // remaining content to the appropriate accumulator buffers. Returns the text
 // and thinking deltas to emit. This consolidates the finalize logic shared by
-// streaming and non-streaming paths.
+// streaming and non-streaming paths. It runs wherever a run of text ends: at
+// each tool call as well as at the end of the stream.
 func (a *responseAccumulator) FinalizeStream() (textDelta, thinkingDelta string) {
 	// 1. Finalize thinking tags.
 	if textOut, thinkingOut := a.finalizeThinkingTags(); textOut != "" || thinkingOut != "" {
