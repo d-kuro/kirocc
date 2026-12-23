@@ -11,9 +11,6 @@ import (
 // as a decoded map for the non-streaming path; the streaming writer sends the
 // same shape with an empty input plus an input_json_delta.
 func ServerToolUseBlock(id, name string, input map[string]any) map[string]any {
-	if input == nil {
-		input = map[string]any{}
-	}
 	return map[string]any{
 		"type":  anthropic.BlockTypeServerToolUse,
 		"id":    id,
@@ -54,7 +51,7 @@ func (s *SSEWriter) WriteServerToolUse(id, name string, input map[string]any) {
 	s.fireVisibleOutput()
 	partialJSON, _ := json.Marshal(input)
 	s.writeBlock(
-		ServerToolUseBlock(id, name, nil),
+		ServerToolUseBlock(id, name, map[string]any{}),
 		map[string]any{
 			"type":         "input_json_delta",
 			"partial_json": string(partialJSON),

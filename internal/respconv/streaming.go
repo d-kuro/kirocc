@@ -494,14 +494,18 @@ func (s *SSEWriter) ThinkingLen() int {
 }
 
 // HasToolUse reports whether a client-visible tool call was recorded this
-// round. Dropped server-tool calls are excluded, so this answers "does the
+// round. Server tool calls are excluded, so this answers "does the
 // client still owe us a tool result".
 func (s *SSEWriter) HasToolUse() bool { return s.acc.HasToolUse }
 
-// SetDropToolNames sets the tool names to filter from accumulator recording.
-func (s *SSEWriter) SetDropToolNames(names ...string) {
-	s.acc.setDropToolNames(names)
+// SetServerToolNames sets the Kiro names of the tools that the proxy runs itself.
+func (s *SSEWriter) SetServerToolNames(names []string) {
+	s.acc.serverToolNames = names
 }
+
+// ServerToolCalls returns this round's calls of the tools set by
+// SetServerToolNames.
+func (s *SSEWriter) ServerToolCalls() []ToolCall { return s.acc.ServerToolCalls }
 
 // SetToolNameMap sets the short→original tool name map for response remapping.
 func (s *SSEWriter) SetToolNameMap(m map[string]string) {
@@ -511,10 +515,10 @@ func (s *SSEWriter) SetToolNameMap(m map[string]string) {
 // ResetAccumulator replaces the internal accumulator with a fresh one,
 // preserving the SSEWriter's block index and started state for continuation.
 func (s *SSEWriter) ResetAccumulator(contextWindowSize int, stopSequences []string, maxTokens int, preCountedInputTokens int) {
-	filterNames := s.acc.dropToolNames
+	serverToolNames := s.acc.serverToolNames
 	nameMap := s.acc.toolNameMap
 	s.acc = newAccumulator(contextWindowSize, stopSequences, maxTokens, preCountedInputTokens)
-	s.acc.dropToolNames = filterNames
+	s.acc.serverToolNames = serverToolNames
 	s.acc.toolNameMap = nameMap
 	s.activeType = ""
 }

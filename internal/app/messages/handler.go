@@ -44,7 +44,8 @@ func (s *Service) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The Anthropic API takes 0 to fill the prompt cache without a reply. Kiro
-	// always replies, and its minimum is above 0.
+	// always replies, and its minimum is above 0. count_tokens ignores the field,
+	// so parseAndValidateRequest does not check it.
 	if req.MaxTokens != nil && *req.MaxTokens < 1 {
 		slog.WarnContext(ctx, "invalid max_tokens", "trace_id", short, "max_tokens", *req.MaxTokens)
 		httpx.WriteError(w, http.StatusBadRequest, errTypeInvalidRequest,
@@ -181,15 +182,15 @@ func (s *Service) buildOptions(ctx context.Context, req *anthropic.Request, kiro
 
 // runServerTools wires up the orchestrator and retries once on empty-visible end_turn.
 func (s *Service) runServerTools(ctx context.Context, w http.ResponseWriter, req *anthropic.Request, creds *auth.Credentials, opts reqconv.BuildOptions, responseModel string, contextWindowSize int, short string) {
-	var dropNames []string
+	var toolNames []string
 	if opts.ToolSearchCtx != nil {
-		dropNames = append(dropNames, toolsearch.KiroToolSearchName)
+		toolNames = append(toolNames, toolsearch.KiroToolSearchName)
 	}
 	if opts.AdvisorCtx != nil {
-		dropNames = append(dropNames, advisor.KiroToolName)
+		toolNames = append(toolNames, advisor.KiroToolName)
 	}
 	if opts.WebSearchCtx != nil {
-		dropNames = append(dropNames, websearch.KiroToolName)
+		toolNames = append(toolNames, websearch.KiroToolName)
 	}
 	orch := &serverToolOrchestrator{
 		service:           s,
@@ -201,7 +202,7 @@ func (s *Service) runServerTools(ctx context.Context, w http.ResponseWriter, req
 		buildOpts:         opts,
 		contextWindowSize: contextWindowSize,
 		responseModel:     responseModel,
-		dropNames:         dropNames,
+		toolNames:         toolNames,
 	}
 	if req.Stream {
 		session := newStreamSession(ctx, w, s.keepAliveInterval)

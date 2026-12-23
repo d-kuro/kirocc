@@ -3,6 +3,7 @@ package respconv
 import (
 	"encoding/json/jsontext"
 	"math"
+	"slices"
 
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
@@ -121,18 +122,16 @@ func (a *responseAccumulator) processToolUseEvent(e kiroproto.Event, d *EventDel
 	if !e.ToolStop || a.LocalStop {
 		return
 	}
+	// A server tool call leaves the delta empty: the client must not see it as a
+	// tool_use.
+	if slices.Contains(a.serverToolNames, e.ToolName) {
+		a.ServerToolCalls = append(a.ServerToolCalls, ToolCall{ID: e.ToolUseID, Name: e.ToolName, Input: e.ToolInput})
+		return
+	}
 	// Restore original tool name if shortened.
 	toolName := e.ToolName
 	if mapped, ok := a.toolNameMap[toolName]; ok {
 		toolName = mapped
-	}
-	// Skip recording filtered tools (e.g. internal ToolSearch / advisor).
-	if _, drop := a.dropToolNames[e.ToolName]; drop {
-		d.ToolStop = true
-		d.ToolUseID = e.ToolUseID
-		d.ToolName = toolName
-		d.ToolInput = e.ToolInput
-		return
 	}
 	// Text held by the tag/stop parser precedes this call. Release it before
 	// the tool input is counted, or a call that exceeds max_tokens drops it.

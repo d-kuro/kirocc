@@ -10,14 +10,6 @@ import (
 	"github.com/d-kuro/kirocc/internal/websearch"
 )
 
-func toolUseEvent(id, name, input string) []any {
-	return []any{"toolUseEvent", mustJSON(map[string]any{"name": name, "toolUseId": id, "input": input, "stop": true})}
-}
-
-func usageEvent(outputTokens int) []any {
-	return []any{"metadataEvent", mustJSON(map[string]any{"tokenUsage": map[string]any{"uncachedInputTokens": 100, "outputTokens": outputTokens}})}
-}
-
 // Every server tool call of a round runs and is answered, as on the Anthropic
 // API. A repeated call does not run again.
 func TestE2E_ServerTools_SeveralCallsInOneRound(t *testing.T) {
@@ -83,6 +75,24 @@ func TestE2E_ServerTools_SeveralCallsInOneRound(t *testing.T) {
 	}
 }
 
+// The advisor takes no input, so calls that differ in it are one consultation.
+func TestE2E_Advisor_RepeatedCallInOneRound(t *testing.T) {
+	client := &multiResponseClient{responses: [][]any{
+		slices.Concat(toolUseEvent("call-1", "advisor", `{}`), toolUseEvent("call-2", "advisor", `{"question":"x"}`)),
+		advisorAdviceEvents("Start with the contract layer."),
+		textEvents("done"),
+	}}
+	srv := newE2EServerWithClient(t, client)
+	defer srv.Close()
+
+	resp := postMessages(t, srv.URL, advisorNonStreamingRequest)
+	defer func() { _ = resp.Body.Close() }()
+	requireStatus(t, resp, 200)
+	if body := readAll(t, resp); strings.Count(body, `"type":"advisor_tool_result"`) != 1 || client.callCount != 3 {
+		t.Errorf("upstream calls = %d, want 3 with one consultation:\n%s", client.callCount, body)
+	}
+}
+
 // max_tokens bounds the whole reply, not each round of a server tool loop.
 func TestE2E_ServerTools_MaxTokensAcrossRounds(t *testing.T) {
 	answer := strings.Repeat("a", 1000)
@@ -90,7 +100,7 @@ func TestE2E_ServerTools_MaxTokensAcrossRounds(t *testing.T) {
 		name       string
 		model      string
 		maxTokens  int
-		firstRound int    // output tokens of the round that searches
+		firstRound int    // output tokens of the round that searches, at 4 characters each
 		wantFields string // additionalModelRequestFields of the second round
 		wantLen    int
 		wantStop   string
@@ -106,7 +116,7 @@ func TestE2E_ServerTools_MaxTokensAcrossRounds(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/stream=%t", tt.name, stream), func(t *testing.T) {
 				provider := &stubSearch{results: []websearch.Result{{Title: "Hit", URL: "https://example.com/hit"}}}
 				client := &multiResponseClient{responses: [][]any{
-					append(webSearchCallEvents("q"), usageEvent(tt.firstRound)...),
+					append(textEvents(strings.Repeat("b", tt.firstRound*4)), webSearchCallEvents("q")...),
 					textEvents(answer),
 				}}
 				srv := newE2EServerWithWebSearch(t, client, provider)
@@ -153,10 +163,7 @@ func TestE2E_ToolSearch_InvalidInputIsReportedToTheModel(t *testing.T) {
 			srv := newE2EServerWithClient(t, client)
 			defer srv.Close()
 
-			resp := postMessages(t, srv.URL, fmt.Sprintf(`{"model":"claude-sonnet-5","max_tokens":1024,"stream":%t,
-				"messages":[{"role":"user","content":"hi"}],
-				"tools":[{"type":"tool_search_tool_regex_20251119","name":"tool_search_tool_regex"},
-					{"name":"Read","input_schema":{"type":"object"},"defer_loading":true}]}`, stream))
+			resp := postMessages(t, srv.URL, strings.Replace(toolSearchStreamingRequest, `"stream":true`, fmt.Sprintf(`"stream":%t`, stream), 1))
 			defer func() { _ = resp.Body.Close() }()
 			requireStatus(t, resp, 200)
 			body := readAll(t, resp)
@@ -198,8 +205,9 @@ func TestE2E_InvalidMaxTokens(t *testing.T) {
 			if sent := client.captured != nil; sent != (tt.wantStatus == 200) {
 				t.Errorf("request sent to Kiro = %t", sent)
 			}
-			if body := readAll(t, resp); tt.wantStatus == 400 && !strings.Contains(body, "invalid_request_error") {
-				t.Errorf("body = %s, want an invalid_request_error", body)
+			if tt.wantStatus == 400 {
+				assertErrorBody(t, readAll(t, resp), "invalid_request_error",
+					"max_tokens: must be at least 1. Kiro always generates a reply, so cache pre-warming with 0 is not supported")
 			}
 		})
 	}

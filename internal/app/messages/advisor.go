@@ -243,25 +243,20 @@ func (o *serverToolOrchestrator) buildAdvisorPayload(msgs []anthropic.Message) (
 // answerAdvisor consults the advisor for one call. The result text matches what
 // reqconv.ServerToolResultText produces when the same round is replayed from
 // client-supplied history, so the executor sees an identical rendering either way.
-func (o *serverToolOrchestrator) answerAdvisor(ctx context.Context, short string, round int, id string, msgs []anthropic.Message, totals *roundTotals, out serverToolOutput) serverToolAnswer {
+func (o *serverToolOrchestrator) answerAdvisor(ctx context.Context, r *serverToolRound, id string) serverToolAnswer {
 	input := map[string]any{}
-	out.WriteServerToolUse(id, o.advCtx.ToolName, input)
-	outcome := o.consultAdvisor(ctx, short, round, msgs)
+	r.out.WriteServerToolUse(id, o.advCtx.ToolName, input)
+	outcome := o.consultAdvisor(ctx, r.short, r.index, r.msgs)
 	// Advisor tokens are reported separately in usage.iterations[], but its
 	// credits are real spend and fold into the round totals.
-	totals.addCompleted(0, 0, outcome.credits, outcome.hasCredits)
+	r.totals.add(0, 0, outcome.credits, outcome.hasCredits)
 
 	if outcome.errorCode != "" {
-		out.WriteServerToolResult(respconv.AdvisorErrorBlock(id, outcome.errorCode))
-		return serverToolAnswer{input: input, isError: true, text: reqconv.ServerToolResultText(anthropic.ContentBlock{
-			Type: anthropic.BlockTypeAdvisorToolResult,
-			Content: anthropic.MessageContent{Blocks: []anthropic.ContentBlock{
-				{Type: anthropic.BlockTypeAdvisorResultError, ErrorCode: outcome.errorCode},
-			}},
-		})}
+		r.out.WriteServerToolResult(respconv.AdvisorErrorBlock(id, outcome.errorCode))
+		return failedAnswer(input, anthropic.BlockTypeAdvisorResultError, outcome.errorCode)
 	}
-	out.WriteServerToolResult(respconv.AdvisorResultBlock(id, outcome.text, outcome.stopReason))
-	out.AddAdvisorIteration(respconv.AdvisorIteration{
+	r.out.WriteServerToolResult(respconv.AdvisorResultBlock(id, outcome.text, outcome.stopReason))
+	r.out.AddAdvisorIteration(respconv.AdvisorIteration{
 		Model:        o.advCtx.ResponseModel,
 		InputTokens:  outcome.inputTokens,
 		OutputTokens: outcome.outputTokens,
