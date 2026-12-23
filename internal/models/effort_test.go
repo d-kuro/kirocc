@@ -32,6 +32,8 @@ func TestResolveEffort(t *testing.T) {
 		{"fable-5.2 low", "claude-fable-5.2", "low", "low"},
 		{"opus-5.5 low", "claude-opus-5.5", "low", "low"},
 		{"sonnet-5.5 low", "claude-sonnet-5.5", "low", "low"},
+		{"haiku-5.5 low", "claude-haiku-5.5", "low", "low"},
+		{"haiku-5.5 xhigh", "claude-haiku-5.5", "xhigh", "xhigh"},
 
 		// opus-4.6 / sonnet-4.6 family: no xhigh. xhigh downgrades to max.
 		{"opus-4.6 high", "claude-opus-4.6", "high", "high"},

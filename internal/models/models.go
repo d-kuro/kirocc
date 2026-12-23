@@ -98,24 +98,30 @@ var modelMapOrdered = []Mapping{
 	{Anthropic: "claude-sonnet-5-5", Kiro: "claude-sonnet-5.5", Kiro1M: "claude-sonnet-5.5"},
 	{Anthropic: "claude-haiku-5-5", Kiro: "claude-haiku-5.5", Kiro1M: "claude-haiku-5.5"},
 	{Anthropic: "claude-sonnet-4-6", Kiro: "claude-sonnet-4.6", Kiro1M: "claude-sonnet-4.6-1m", DisplayName: "Sonnet 4.6"},
-	// No DisplayName, so this legacy row stays out of the picker (and gets no
-	// `[1m]` entry) even though it has a 1M SKU. Deliberate: give it a display
-	// name to surface it.
-	{Anthropic: "claude-sonnet-4.5", Kiro: "claude-sonnet-4.5", Kiro1M: "claude-sonnet-4.5-1m"},
 	{Anthropic: "claude-opus-4-6", Kiro: "claude-opus-4.6", Kiro1M: "claude-opus-4.6"},
-	{Anthropic: "claude-opus-4.5", Kiro: "claude-opus-4.5"},
-	{Anthropic: "claude-haiku-4.5", Kiro: "claude-haiku-4.5"},
-	// GPT 5.6 family (Kiro backend, reasoning.effort schema, 272k input window).
-	// No [1m] aliases: these models have a fixed 272k window and no 1M variant.
-	{Anthropic: "gpt-5.6-sol", Kiro: "gpt-5.6-sol", ContextWindowSize: 272_000},
-	{Anthropic: "gpt-5.6-terra", Kiro: "gpt-5.6-terra", ContextWindowSize: 272_000},
-	{Anthropic: "gpt-5.6-luna", Kiro: "gpt-5.6-luna", ContextWindowSize: 272_000},
+	// 4.5 generation: 200k only. Its official Anthropic IDs carry a date. No
+	// DisplayName, so these legacy rows stay out of the picker.
+	{Anthropic: "claude-sonnet-4-5", Kiro: "claude-sonnet-4.5"},
+	{Anthropic: "claude-sonnet-4-5-20250929", Kiro: "claude-sonnet-4.5"},
+	{Anthropic: "claude-opus-4-5", Kiro: "claude-opus-4.5"},
+	{Anthropic: "claude-opus-4-5-20251101", Kiro: "claude-opus-4.5"},
+	{Anthropic: "claude-haiku-4-5", Kiro: "claude-haiku-4.5"},
+	{Anthropic: "claude-haiku-4-5-20251001", Kiro: "claude-haiku-4.5"},
+	// GPT 5.6 family (Kiro backend, reasoning.effort schema, always 1M).
+	{Anthropic: "gpt-5.6-sol", Kiro: "gpt-5.6-sol", Kiro1M: "gpt-5.6-sol"},
+	{Anthropic: "gpt-5.6-terra", Kiro: "gpt-5.6-terra", Kiro1M: "gpt-5.6-terra"},
+	{Anthropic: "gpt-5.6-luna", Kiro: "gpt-5.6-luna", Kiro1M: "gpt-5.6-luna"},
 	// Discovery aliases: claude- prefixed IDs that pass Claude Code's gateway
 	// model discovery filter (which drops IDs not starting with
-	// claude/anthropic), so the GPT models appear in the /model picker.
-	{Anthropic: "claude-gpt-5.6-sol", Kiro: "gpt-5.6-sol", ContextWindowSize: 272_000, DisplayName: "GPT 5.6 Sol"},
-	{Anthropic: "claude-gpt-5.6-terra", Kiro: "gpt-5.6-terra", ContextWindowSize: 272_000, DisplayName: "GPT 5.6 Terra"},
-	{Anthropic: "claude-gpt-5.6-luna", Kiro: "gpt-5.6-luna", ContextWindowSize: 272_000, DisplayName: "GPT 5.6 Luna"},
+	// claude/anthropic), so the GPT models appear in the /model picker. Both
+	// forms are named because Kiro doubles the credit rate above 272k tokens:
+	// the bare ID keeps Claude Code on its 200k window, below that threshold.
+	{Anthropic: "claude-gpt-5.6-sol", Kiro: "gpt-5.6-sol", Kiro1M: "gpt-5.6-sol", DisplayName: "GPT 5.6 Sol"},
+	{Anthropic: "claude-gpt-5.6-sol[1m]", Kiro: "gpt-5.6-sol", Kiro1M: "gpt-5.6-sol", DisplayName: "GPT 5.6 Sol"},
+	{Anthropic: "claude-gpt-5.6-terra", Kiro: "gpt-5.6-terra", Kiro1M: "gpt-5.6-terra", DisplayName: "GPT 5.6 Terra"},
+	{Anthropic: "claude-gpt-5.6-terra[1m]", Kiro: "gpt-5.6-terra", Kiro1M: "gpt-5.6-terra", DisplayName: "GPT 5.6 Terra"},
+	{Anthropic: "claude-gpt-5.6-luna", Kiro: "gpt-5.6-luna", Kiro1M: "gpt-5.6-luna", DisplayName: "GPT 5.6 Luna"},
+	{Anthropic: "claude-gpt-5.6-luna[1m]", Kiro: "gpt-5.6-luna", Kiro1M: "gpt-5.6-luna", DisplayName: "GPT 5.6 Luna"},
 	// Auto model: passes `auto` through to the Kiro backend, bypasses
 	// thinking/effort resolution. Advertised as `claude-auto`.
 	{Anthropic: "claude-auto", Kiro: "auto", DisplayName: "Auto"},
@@ -234,22 +240,12 @@ func Resolve(model string, context1M bool) (kiroModel string, thinking bool, con
 	}
 
 	// Tier 2: strip `[1m]` (a thinking + 1M opt-in) and retry.
-	// Reasoning-style models (GPT 5.6) are excluded — they have no 1M variant
-	// and no thinking opt-in, so e.g. `gpt-5.6-sol[1m]` falls through to the
-	// default fallback below. Judging by the resolved Kiro model's intrinsic
-	// capability (not a per-row flag) means env aliases inherit the exclusion
-	// automatically.
-	var reasoningExcluded bool
 	if !matched {
 		if before, ok := strings.CutSuffix(model, ThinkingSuffix); ok {
 			model = before
 			thinking = true
 			for _, m := range mappings {
 				if model == m.Anthropic || model == m.Kiro {
-					if IsReasoningModel(m.Kiro) {
-						reasoningExcluded = true
-						continue
-					}
 					kiroModel = m.Kiro
 					matchedKiro1M = m.Kiro1M
 					matchedWindowSize = m.ContextWindowSize
@@ -262,10 +258,7 @@ func Resolve(model string, context1M bool) (kiroModel string, thinking bool, con
 	}
 
 	if !matched {
-		// reasoningExcluded blocks the claude- passthrough: a claude- prefixed
-		// discovery alias to a GPT model (`claude-gpt-5.6-sol[1m]`) must not
-		// be forwarded verbatim as an unknown upstream SKU.
-		if strings.HasPrefix(model, "claude-") && !reasoningExcluded {
+		if strings.HasPrefix(model, "claude-") {
 			kiroModel = model
 			anthropicModel = model
 		} else {
@@ -350,9 +343,7 @@ func ResolveKnown(model string) (kiroModel, anthropicModel string, ok bool) {
 //
 //  1. Exact match on the ID as written (so an always-1M alias like
 //     `claude-opus-4-7[1m]` wins over the bare row).
-//  2. Strip a trailing `[1m]` and retry, reporting want1M. Reasoning models
-//     (GPT 5.6) are excluded from this tier: they have no 1M variant and no
-//     thinking opt-in, so `gpt-5.6-sol[1m]` must not resolve.
+//  2. Strip a trailing `[1m]` and retry, reporting want1M.
 //
 // Within each tier an exact Anthropic-alias hit is preferred over a Kiro-SKU
 // hit, so a bare ID is not captured by a `[1m]` row sharing the same SKU.
@@ -361,28 +352,25 @@ func lookupMapping(model string) (m Mapping, want1M, ok bool) {
 	base, stripped := strings.CutSuffix(model, ThinkingSuffix)
 
 	mappings := effectiveMappings()
-	find := func(candidate string, excludeReasoning bool) (Mapping, bool) {
-		eligible := func(m Mapping) bool {
-			return !excludeReasoning || !IsReasoningModel(m.Kiro)
-		}
+	find := func(candidate string) (Mapping, bool) {
 		for _, m := range mappings {
-			if candidate == m.Anthropic && eligible(m) {
+			if candidate == m.Anthropic {
 				return m, true
 			}
 		}
 		for _, m := range mappings {
-			if candidate == m.Kiro && eligible(m) {
+			if candidate == m.Kiro {
 				return m, true
 			}
 		}
 		return Mapping{}, false
 	}
 
-	if m, found := find(model, false); found {
+	if m, found := find(model); found {
 		return m, false, true
 	}
 	if stripped {
-		if m, found := find(base, true); found {
+		if m, found := find(base); found {
 			return m, true, true
 		}
 	}
@@ -443,8 +431,7 @@ func ListModels() []ModelInfo {
 			// honest when an earlier mapping shadows it — an env override on the
 			// same Anthropic ID with no 1M SKU wins the lookup, so the alias
 			// would resolve to a 200k window. hasSeparate1MSKU short-circuits
-			// first: rows that never get an alias must not pay for a lookup, and
-			// suffixing a reasoning model would log a fallback warning.
+			// first: rows that never get an alias must not pay for a lookup.
 			if alias := m.Anthropic + ThinkingSuffix; m.hasSeparate1MSKU() && routes1M(alias) {
 				add(alias, display1M(m.DisplayName))
 			}
