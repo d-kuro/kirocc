@@ -14,7 +14,8 @@ Just set `ANTHROPIC_BASE_URL` from any Anthropic API client (e.g., Claude Code) 
 - **Model mapping** — Maps Anthropic model names (e.g., `claude-sonnet-4-6`) to Kiro model names. Customizable via environment variable
 - **Automatic model discovery** — Fetches Kiro's model catalog (`ListAvailableModels`) at startup, so models Kiro launches after a kirocc release resolve with the right context window and effort levels without a code change. Built-in mappings always win; discovery only fills gaps
 - **Custom API region** — Pin the region in `runtime.<region>.kiro.dev` with `-kiro-api-region`, for accounts whose stored credential region is not one Kiro serves
-- **Extended Thinking** — Enable via the `thinking` field or the `[1m]` suffix and set its depth with `output_config.effort`. Both travel natively in `additionalModelRequestFields`, limited to the values each model accepts
+- **Extended Thinking** — Enable via the `thinking` field or the `[1m]` suffix and set its depth with `output_config.effort`. Both travel natively in `additionalModelRequestFields`, limited to the values each model accepts. Earlier thinking goes back to Kiro with its signature, so reasoning carries over tool rounds
+- **PDF input** — Passes base64 PDFs to Kiro, from user messages and from tool results such as Claude Code's `Read`. See [Documents](#documents)
 - **Tool Search** — Proxy-side implementation of Anthropic's [Tool Search Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool). Supports `tool_search_tool_regex_20251119` and `tool_search_tool_bm25_20251119` with `defer_loading` for on-demand tool discovery
 - **Web Search** — Opt-in proxy-side implementation of Anthropic's [web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) (`web_search_20250305`), which Claude Code's `WebSearch` uses. Kiro has no web search, so the search runs here against Brave, Tavily, Exa or your own endpoint (`-web-search-provider`). Without a provider a request carrying the tool is refused rather than answered without the search
 - **Prompt Caching** — Kiro caches prompts automatically. Anthropic `cache_control` is accepted but has no effect
@@ -302,19 +303,20 @@ flowchart TB
 3. Auth reads/refreshes credentials from Kiro CLI's SQLite DB
 4. Handler resolves the model name and determines thinking mode
 5. Request conversion pipeline:
-   - Normalizes messages (merges consecutive same-role messages, extracts text/images/tool_use/tool_result from multi-block content)
+   - Normalizes messages (merges consecutive same-role messages, extracts text/images/documents/tool_use/tool_result from multi-block content)
    - Converts tools and sanitizes JSON Schema (removes unsupported keywords, flattens `anyOf`/`oneOf`/`allOf`)
    - If tool search tools are present, partitions tools into active/deferred and injects a proxy-side `ToolSearch` tool
    - Extracts system prompt and places it as a history entry pair
    - Reorders tool results to match the preceding assistant's tool_use order
    - Forwards thinking and reasoning effort natively as `additionalModelRequestFields.thinking` and `.output_config.effort` at the request root (sibling of `conversationState`), limited to the values each model accepts
+   - Forwards `max_tokens` as `additionalModelRequestFields.max_tokens` on the Claude models that accept it (4.6 and later), so Kiro stops generating at the limit
 6. Kiro API returns an AWS Event Stream (binary frames)
 7. Response conversion pipeline:
    - Parses binary event stream frames
    - Forwards incremental text frames from the backend as SSE deltas
    - Intercepts `ToolSearch` tool_use calls, executes search, emits `server_tool_use`/`tool_search_tool_result` SSE events, and re-requests Kiro with discovered tools (up to 3 rounds)
    - Parses `<thinking>` tags from `assistantResponseEvent` or uses `reasoningContentEvent` (with deduplication)
-   - Enforces `stop_sequences` and `max_tokens` adapter-side
+   - Enforces `stop_sequences` adapter-side, and `max_tokens` where Kiro does not: on models without the field and below its minimum of 1024
    - Maps Kiro's stop reason: output cut off upstream ends with `max_tokens` or `model_context_window_exceeded`, and a declined request with `refusal` plus `stop_details`
    - Detects truncated responses and stores them; a notice is injected into the next request
    - Gate Writer buffers output until visible content arrives, enabling transparent retry of thinking-only responses
@@ -353,6 +355,8 @@ from internal call paths. Responses always use the canonical lowercase `[1m]`.
 
 `output_config.effort` is validated against the model's allowed enum (`xhigh` on a 4-value model clamps to `max`; unrecognized strings are dropped). Without an explicit effort the field is omitted and the backend applies the model's own default.
 
+Signed `thinking` blocks in the conversation are sent back as `reasoningContent.reasoningText`. Kiro uses them only on the model that wrote them. If it rejects a signature, kirocc retries once without any earlier thinking.
+
 Per-model allowed effort levels:
 
 - `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `claude-opus-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-sonnet-5`, `claude-fable-5.1`, `claude-fable-5.2`: `low`, `medium`, `high`, `xhigh`, `max`
@@ -383,6 +387,16 @@ GPT-specific effort rules:
 GPT reasoning streams as opaque `redacted_thinking` blocks (base64 blobs, no visible thinking text). The blob arrives **after** text/tool_use in the upstream stream and is surfaced to the client in that order. During tool-use continuations the client must send the `redacted_thinking` block back; kirocc replays it as `reasoningContent.redactedContent` in the request history only while that tool round is in flight.
 
 The context window is 1M; limits are enforced by the backend, not the proxy. Kiro bills requests above 272k input tokens at [double the credit rate](https://kiro.dev/docs/models/).
+
+### Documents
+
+`document` blocks are handled by source, in user messages and inside tool results:
+
+- Base64 `application/pdf` → attached to the Kiro message. The name comes from `title`, reduced to the characters Kiro allows.
+- `text` → inlined as text.
+- `url`, `file`, `content` and other media types → replaced by a note that tells the model the document is not attached.
+
+Kiro accepts at most 5 documents per message and 100 pages per PDF. From the sixth document of a message on, the model gets the same kind of note. A PDF that is too long or password protected fails with the Anthropic error message that Claude Code recognizes. `citations` is ignored.
 
 #### Model picker integration (discovery aliases)
 
