@@ -25,30 +25,35 @@ func (c *recordingClient) GenerateAssistantResponse(ctx context.Context, token s
 	return c.Client.GenerateAssistantResponse(ctx, token, payload, region)
 }
 
-// harborCodes answers a query about a city with that city's code, so the reply
-// shows which searches ran.
-type harborCodes map[string]string
+// openings answers a query that names a building. The facts and pages are real,
+// because models refuse to repeat results that look made up.
+var openings = searchStub{
+	"Oslo Opera House": {Title: "Oslo Opera House", URL: "https://en.wikipedia.org/wiki/Oslo_Opera_House", Snippet: "The Oslo Opera House opened on 12 April 2008."},
+	"Grieg Hall":       {Title: "Grieg Hall", URL: "https://en.wikipedia.org/wiki/Grieg_Hall", Snippet: "Grieg Hall in Bergen opened in May 1978."},
+}
 
-func (harborCodes) Name() string { return "stub" }
+type searchStub map[string]websearch.Result
 
-func (h harborCodes) Search(_ context.Context, q websearch.Query) ([]websearch.Result, error) {
-	for city, code := range h {
-		if strings.Contains(strings.ToLower(q.Text), strings.ToLower(city)) {
-			return []websearch.Result{{Title: city + " harbor", URL: "https://example.com/" + city, Snippet: "The harbor code of " + city + " is " + code + "."}}, nil
+func (searchStub) Name() string { return "stub" }
+
+func (s searchStub) Search(_ context.Context, q websearch.Query) ([]websearch.Result, error) {
+	var results []websearch.Result
+	for subject, result := range s {
+		if strings.Contains(strings.ToLower(q.Text), strings.ToLower(subject)) {
+			results = append(results, result)
 		}
 	}
-	return nil, nil
+	return results, nil
 }
 
 var webSearchTool = map[string]any{"type": "web_search_20250305", "name": "web_search"}
 
 func TestE2E_ServerTools_SeveralCallsInOneRound(t *testing.T) {
-	codes := harborCodes{"Oslo": "OX-4417", "Bergen": "BG-9052"}
 	client := &recordingClient{Client: newRealClient()}
-	url := newRealServerWith(t, client, server.WithWebSearch(codes, 3))
+	url := newRealServerWith(t, client, server.WithWebSearch(openings, 3))
 	result := postForResult(t, url, map[string]any{
 		"model": "claude-sonnet-5", "max_tokens": 4000, "tools": []any{webSearchTool},
-		"messages": []any{map[string]any{"role": "user", "content": "Find the harbor code of Oslo and the harbor code of Bergen. Search for each city separately, and make both web_search calls in parallel in the same turn. Then reply with both codes."}},
+		"messages": []any{map[string]any{"role": "user", "content": "In which years did the Oslo Opera House and Grieg Hall open? Search for each building separately, and make both web_search calls in parallel in the same turn. Then reply with both years."}},
 	})
 	var searches int
 	for _, block := range result.Content.Blocks {
@@ -62,9 +67,9 @@ func TestE2E_ServerTools_SeveralCallsInOneRound(t *testing.T) {
 		t.Errorf("searches = %d in %d Kiro calls, want 2 in 2", searches, calls)
 	}
 	reply := result.Content.String()
-	for city, code := range codes {
-		if !strings.Contains(reply, code) {
-			t.Errorf("reply %q has no code for %s", reply, city)
+	for _, year := range []string{"2008", "1978"} {
+		if !strings.Contains(reply, year) {
+			t.Errorf("reply %q does not have %s", reply, year)
 		}
 	}
 }
@@ -74,10 +79,10 @@ func TestE2E_ServerTools_MaxTokensAcrossRounds(t *testing.T) {
 	// over it.
 	const maxTokens = 2000
 	client := &recordingClient{Client: newRealClient()}
-	url := newRealServerWith(t, client, server.WithWebSearch(harborCodes{"Oslo": "OX-4417"}, 3))
+	url := newRealServerWith(t, client, server.WithWebSearch(openings, 3))
 	result := postForResult(t, url, map[string]any{
 		"model": "claude-sonnet-4-6", "max_tokens": maxTokens, "tools": []any{webSearchTool},
-		"messages": []any{map[string]any{"role": "user", "content": "First write the numbers from 1 to 150 in English words, one per line. Then call web_search once for the harbor code of Oslo. After the result, write the code and then the numbers from 1 to 2000 in English words, one per line. Do not stop early."}},
+		"messages": []any{map[string]any{"role": "user", "content": "First write the numbers from 1 to 150 in English words, one per line. Then call web_search once for the year the Oslo Opera House opened. After the result, write the year and then the numbers from 1 to 2000 in English words, one per line. Do not stop early."}},
 	})
 	calls := len(client.payloads)
 	t.Logf("output_tokens = %d, Kiro calls = %d", result.Usage.OutputTokens, calls)
