@@ -179,6 +179,36 @@ func TestSetCatalog_EffortFallback(t *testing.T) {
 	}
 }
 
+func TestSetCatalog_ThinkingFallback(t *testing.T) {
+	resetCatalog(t)
+	SetCatalog([]CatalogModel{
+		{ID: "claude-opus-9", ThinkingTypes: []string{ThinkingAdaptive}},
+		{ID: "claude-plain-1"},
+		// The built-in row accepts disabled; a narrower catalog row must not win.
+		{ID: "claude-sonnet-5", ThinkingTypes: []string{ThinkingAdaptive}},
+	})
+
+	tests := []struct {
+		name         string
+		kiroModel    string
+		thinkingType string
+		want         bool
+	}{
+		{"discovered type accepted", "claude-opus-9", ThinkingAdaptive, true},
+		{"type outside the discovered enum rejected", "claude-opus-9", ThinkingDisabled, false},
+		{"model without thinking schema", "claude-plain-1", ThinkingAdaptive, false},
+		{"model absent from catalog", "claude-absent", ThinkingAdaptive, false},
+		{"built-in beats discovery", "claude-sonnet-5", ThinkingDisabled, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SupportsThinking(tt.kiroModel, tt.thinkingType); got != tt.want {
+				t.Errorf("SupportsThinking(%q, %q) = %v, want %v", tt.kiroModel, tt.thinkingType, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSetCatalog_ListModelsIncludesDiscovered(t *testing.T) {
 	resetCatalog(t)
 	t.Setenv("KIROCC_MODEL_MAPPINGS", "")

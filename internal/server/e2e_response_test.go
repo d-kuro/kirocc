@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -449,6 +450,65 @@ func TestE2E_EmptyVisibleEndTurn_NonStreaming_RetrySucceeds(t *testing.T) {
 	// Should have been called twice.
 	if client.callCount != 2 {
 		t.Fatalf("callCount = %d, want 2", client.callCount)
+	}
+}
+
+// A response that upstream cut off or refused while still thinking has nothing
+// visible, but replaying it would not help: the client gets the stop reason.
+func TestE2E_UpstreamStopReason_ThinkingOnlyIsNotRetried(t *testing.T) {
+	const advisorTool = `,"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5"}]`
+
+	stops := []struct {
+		name     string
+		metadata map[string]any
+		want     string
+	}{
+		{name: "truncated", metadata: map[string]any{"stopReason": "MAX_TOKENS"}, want: "max_tokens"},
+		{
+			name: "refused",
+			metadata: map[string]any{
+				"stopReason":  "CONTENT_FILTERED",
+				"stopDetails": map[string]any{"refusal": map[string]any{"category": "CYBER", "explanation": "declined"}},
+			},
+			want: "refusal",
+		},
+	}
+	paths := []struct{ name, extra string }{
+		{name: "plain"},
+		{name: "server tools", extra: advisorTool},
+	}
+	for _, stop := range stops {
+		for _, path := range paths {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", stop.name, path.name, stream), func(t *testing.T) {
+					client := &multiResponseClient{responses: [][]any{{
+						"reasoningContentEvent", mustJSON(map[string]string{"text": "hmm"}),
+						"metadataEvent", mustJSON(stop.metadata),
+					}}}
+					srv := newE2EServerWithClient(t, client)
+					defer srv.Close()
+
+					resp := postMessages(t, srv.URL, fmt.Sprintf(
+						`{"model":"claude-sonnet-5","messages":[{"role":"user","content":"hi"}],"stream":%t%s}`, stream, path.extra))
+					defer func() { _ = resp.Body.Close() }()
+					requireStatus(t, resp, 200)
+					body, err := io.ReadAll(resp.Body)
+					if err != nil {
+						t.Fatal(err)
+					}
+
+					if !strings.Contains(string(body), `"stop_reason":"`+stop.want+`"`) {
+						t.Errorf("want stop_reason %q in:\n%s", stop.want, body)
+					}
+					if got, want := strings.Contains(string(body), `"category":"cyber"`), stop.want == "refusal"; got != want {
+						t.Errorf("refusal category present = %v, want %v in:\n%s", got, want, body)
+					}
+					if client.callCount != 1 {
+						t.Errorf("upstream calls = %d, want 1", client.callCount)
+					}
+				})
+			}
+		}
 	}
 }
 

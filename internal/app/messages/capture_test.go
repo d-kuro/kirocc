@@ -9,7 +9,7 @@ import (
 
 func TestNewUpstreamAttemptCapture_DisabledReturnsNil(t *testing.T) {
 	payload := &kiroproto.Payload{}
-	got := newUpstreamAttemptCapture(context.Background(), false, payload, "model", false, true, 1)
+	got := newUpstreamAttemptCapture(context.Background(), false, payload, "model", true, 1)
 	if got != nil {
 		t.Errorf("expected nil when disabled, got %+v", got)
 	}
@@ -17,7 +17,7 @@ func TestNewUpstreamAttemptCapture_DisabledReturnsNil(t *testing.T) {
 
 func TestNewUpstreamAttemptCapture_EnabledReturnsNonNil(t *testing.T) {
 	payload := &kiroproto.Payload{}
-	got := newUpstreamAttemptCapture(context.Background(), true, payload, "model", false, true, 1)
+	got := newUpstreamAttemptCapture(context.Background(), true, payload, "model", true, 1)
 	if got == nil {
 		t.Fatal("expected non-nil capture when enabled")
 	}

@@ -268,7 +268,12 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			return ""
 		}
 
-		if interceptedName == "" {
+		if interceptedName != "" {
+			sw.FlushHeldContent()
+		}
+		// A round that stopped early closes the message even after a server-tool
+		// call: running the tool and asking again would hide the stop reason.
+		if interceptedName == "" || sw.StoppedEarly() {
 			// streamErr was already handled above; only success/localStop reach here.
 			if !localStop {
 				if err := sw.Finish(); err != nil {
@@ -411,8 +416,9 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 	var orderedBlocks []any
 	var totals roundTotals
 	var iterations []respconv.AdvisorIteration
-	var lastStopReason string
-	var lastStopSequence any
+	// finalResp is the last round's response; its content and usage are replaced
+	// by the totals of all rounds before it is written.
+	var finalResp map[string]any
 
 	var normalExit bool
 	dropNames := o.dropToolNames()
@@ -466,17 +472,19 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 
 		resp, stats := acc.BuildResponse(o.responseModel)
 		totals.addCompleted(stats.InputTokens, stats.OutputTokens, stats.Credits, stats.HasCredits)
-		lastStopReason, _ = resp["stop_reason"].(string)
-		lastStopSequence = resp["stop_sequence"]
+		finalResp = resp
 
 		// Extract content blocks (intercepted server tools won't appear here
 		// since they're filtered).
 		content, _ := resp["content"].([]any)
 		orderedBlocks = append(orderedBlocks, content...)
 
-		if interceptedName == "" {
-			// Detect empty visible end_turn (thinking-only response) and signal retry.
-			if acc.IsEmptyVisibleEndTurn() {
+		// See handleStreaming: a round that stopped early closes the message.
+		if interceptedName == "" || acc.StoppedEarly() {
+			// Detect empty visible end_turn (thinking-only response) and signal
+			// retry. A retry restarts the request, so a later round keeps the
+			// server-tool results it already has.
+			if round == 0 && acc.IsEmptyVisibleEndTurn() {
 				slog.WarnContext(ctx, "empty visible end_turn detected in server tool loop", "trace_id", short)
 				if totals.hasCredits {
 					logAbortedAttemptCredits(ctx, short, totals.credits, retryReasonEmptyVisibleEndTurn)
@@ -578,16 +586,8 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 	if iters := respconv.IterationMaps(iterations); iters != nil {
 		usage["iterations"] = iters
 	}
-	finalResp := map[string]any{
-		"id":            "msg_" + uuid.New().String()[:24],
-		"type":          "message",
-		"role":          "assistant",
-		"content":       orderedBlocks,
-		"model":         o.responseModel,
-		"stop_reason":   lastStopReason,
-		"stop_sequence": lastStopSequence,
-		"usage":         usage,
-	}
+	finalResp["content"] = orderedBlocks
+	finalResp["usage"] = usage
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.MarshalWrite(w, finalResp); err != nil {

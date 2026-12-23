@@ -36,6 +36,9 @@ type Model struct {
 	// EffortEnum lists accepted output_config.effort values, low → high. Empty
 	// when the model does not advertise an effort schema.
 	EffortEnum []string
+	// ThinkingTypes lists accepted thinking.type values. Empty when the model
+	// does not advertise a thinking schema.
+	ThinkingTypes []string
 }
 
 // Request carries the credential and routing inputs for a catalog fetch.
@@ -84,10 +87,12 @@ func (c *Client) endpointURL(region string) string {
 	return fmt.Sprintf("https://management.%s.kiro.dev/", region)
 }
 
-// listResponse mirrors the ListAvailableModels response. The effort enum is
-// nested inside a JSON Schema document describing additionalModelRequestFields:
+// listResponse mirrors the ListAvailableModels response. The effort and thinking
+// enums are nested inside a JSON Schema document describing
+// additionalModelRequestFields:
 //
 //	additionalModelRequestFieldsSchema.properties.output_config.properties.effort.enum
+//	additionalModelRequestFieldsSchema.properties.thinking.properties.type.enum
 type listResponse struct {
 	Models []struct {
 		ModelID     string `json:"modelId"`
@@ -104,6 +109,13 @@ type listResponse struct {
 						} `json:"effort"`
 					} `json:"properties"`
 				} `json:"output_config"`
+				Thinking struct {
+					Properties struct {
+						Type struct {
+							Enum []string `json:"enum"`
+						} `json:"type"`
+					} `json:"properties"`
+				} `json:"thinking"`
 			} `json:"properties"`
 		} `json:"additionalModelRequestFieldsSchema"`
 	} `json:"models"`
@@ -168,6 +180,7 @@ func (c *Client) List(ctx context.Context, r Request) ([]Model, error) {
 			MaxInputTokens:  m.TokenLimits.MaxInputTokens,
 			MaxOutputTokens: m.TokenLimits.MaxOutputTokens,
 			EffortEnum:      m.Schema.Properties.OutputConfig.Properties.Effort.Enum,
+			ThinkingTypes:   m.Schema.Properties.Thinking.Properties.Type.Enum,
 		})
 	}
 	return out, nil

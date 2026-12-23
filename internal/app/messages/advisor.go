@@ -21,8 +21,8 @@ type advisorOutcome struct {
 	stopReason   string
 	inputTokens  int
 	outputTokens int
-	// emptyResponse marks a clean upstream stream that carried no assistant
-	// text. It is retryable, unlike a genuine upstream error.
+	// emptyResponse marks a clean upstream stream that ended its turn without
+	// assistant text. It is retryable, unlike a genuine upstream error.
 	emptyResponse bool
 	// credits carries the subcall's meteringEvent so the round totals (and the
 	// kiro.credits span attribute) include what the advisor consultation cost.
@@ -116,11 +116,12 @@ func (o *serverToolOrchestrator) runAdvisorSubcall(ctx context.Context, short st
 	}
 
 	text, stopReason, stats := acc.FinalizeText()
-	if text == "" {
+	// Text before a refusal is incomplete, so it is no advice either.
+	if text == "" || stopReason == anthropic.StopReasonRefusal {
 		// The stream parsed cleanly (no error frame, no parse error), so the
-		// advisor produced reasoning-only or nothing at all. Report which, so a
-		// recurring unavailable is diagnosable without DEBUG logging.
-		slog.WarnContext(ctx, "advisor returned no visible text",
+		// advisor refused, or produced reasoning-only or nothing at all. Report
+		// which, so a recurring unavailable is diagnosable without DEBUG logging.
+		slog.WarnContext(ctx, "advisor returned no usable text",
 			"trace_id", short,
 			"round", round+1,
 			"attempt", attempt+1,
@@ -130,8 +131,10 @@ func (o *serverToolOrchestrator) runAdvisorSubcall(ctx context.Context, short st
 			"output_tokens", stats.OutputTokens,
 		)
 		return advisorOutcome{
-			errorCode:     anthropic.AdvisorErrorUnavailable,
-			emptyResponse: true,
+			errorCode: anthropic.AdvisorErrorUnavailable,
+			// Any other stop reason explains the missing text, and replaying
+			// the same prompt would meet it again.
+			emptyResponse: stopReason == anthropic.StopReasonEndTurn,
 			credits:       stats.Credits,
 			hasCredits:    stats.HasCredits,
 		}

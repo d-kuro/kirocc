@@ -6,6 +6,7 @@ package respconv
 type finalResult struct {
 	StopReason   string
 	StopSequence any
+	StopDetails  any
 	InputTokens  int
 	OutputTokens int
 	Usage        map[string]any
@@ -18,6 +19,7 @@ type finalResult struct {
 func finalizeResult(a *responseAccumulator) (textDelta, thinkingDelta string, r finalResult) {
 	textDelta, thinkingDelta = a.FinalizeStream()
 	r.StopReason, r.StopSequence = a.resolveStopReason()
+	r.StopDetails = a.stopDetails(r.StopReason)
 	r.InputTokens, r.OutputTokens = a.resolvedUsage()
 	r.Usage = a.UsageMap(r.InputTokens, r.OutputTokens)
 	return

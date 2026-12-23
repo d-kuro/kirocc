@@ -2,6 +2,8 @@ package respconv
 
 import (
 	"unicode/utf8"
+
+	"github.com/d-kuro/kirocc/internal/anthropic"
 )
 
 // accumulateRedacted records one opaque reasoning block and applies the same
@@ -27,6 +29,6 @@ func (a *responseAccumulator) accumulateOpaqueOutput(content string) {
 	a.outputRuneCount += utf8.RuneCountInString(content)
 	if !a.LocalStop && a.maxTokensBudget > 0 && a.outputRuneCount/4 >= a.maxTokensBudget {
 		a.LocalStop = true
-		a.StopReason = StopReasonMaxTokens
+		a.StopReason = anthropic.StopReasonMaxTokens
 	}
 }

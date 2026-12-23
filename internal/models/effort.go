@@ -27,37 +27,52 @@ var effortRank = map[string]int{
 	EffortMax:    4,
 }
 
-type effortCapability struct {
+// Values of thinking.type that Kiro's model schemas list. There is no budget
+// variant ("enabled"): adaptive is the only way to switch thinking on.
+const (
+	ThinkingAdaptive = "adaptive"
+	ThinkingDisabled = "disabled"
+)
+
+// modelCapability describes the additionalModelRequestFields a model accepts.
+type modelCapability struct {
 	// reasoning marks the GPT 5.6 reasoning-style family; see IsReasoningModel.
 	reasoning bool
 	levels    []string
+	// thinking lists the accepted thinking.type values. Empty means the model
+	// has no thinking field.
+	thinking []string
 }
 
 var (
 	fullEffortLevels      = []string{EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax}
 	standardEffortLevels  = []string{EffortLow, EffortMedium, EffortHigh, EffortMax}
 	reasoningEffortLevels = []string{EffortNone, EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax}
+
+	optionalThinking = []string{ThinkingAdaptive, ThinkingDisabled}
+	// alwaysThinking models answer thinking.type "disabled" with a 400.
+	alwaysThinking = []string{ThinkingAdaptive}
 )
 
-// effortCapabilities is the single source of truth for both the wire schema
-// and accepted effort values of each upstream model. Models absent from this
-// table do not support effort.
-var effortCapabilities = map[string]effortCapability{
+// modelCapabilities is the single source of truth for the wire schema and the
+// accepted effort and thinking values of each upstream model. Models absent
+// from this table support neither, unless the discovered catalog lists them.
+var modelCapabilities = map[string]modelCapability{
 	// 5-value enum (includes xhigh).
-	"claude-opus-5":     {levels: fullEffortLevels},
-	"claude-opus-4.8":   {levels: fullEffortLevels},
-	"claude-opus-4.7":   {levels: fullEffortLevels},
-	"claude-fable-5.1":  {levels: fullEffortLevels},
-	"claude-fable-5.2":  {levels: fullEffortLevels},
-	"claude-opus-5.5":   {levels: fullEffortLevels},
-	"claude-sonnet-5.5": {levels: fullEffortLevels},
-	"claude-haiku-5.5":  {levels: fullEffortLevels},
-	"claude-sonnet-5":   {levels: fullEffortLevels},
+	"claude-opus-5":     {levels: fullEffortLevels, thinking: optionalThinking},
+	"claude-opus-4.8":   {levels: fullEffortLevels, thinking: optionalThinking},
+	"claude-opus-4.7":   {levels: fullEffortLevels, thinking: optionalThinking},
+	"claude-fable-5.1":  {levels: fullEffortLevels, thinking: alwaysThinking},
+	"claude-fable-5.2":  {levels: fullEffortLevels, thinking: alwaysThinking},
+	"claude-opus-5.5":   {levels: fullEffortLevels, thinking: alwaysThinking},
+	"claude-sonnet-5.5": {levels: fullEffortLevels, thinking: alwaysThinking},
+	"claude-haiku-5.5":  {levels: fullEffortLevels, thinking: optionalThinking},
+	"claude-sonnet-5":   {levels: fullEffortLevels, thinking: optionalThinking},
 	// 4-value enum (no xhigh).
-	"claude-opus-4.6":      {levels: standardEffortLevels},
-	"claude-sonnet-4.6":    {levels: standardEffortLevels},
-	"claude-opus-4.6-1m":   {levels: standardEffortLevels},
-	"claude-sonnet-4.6-1m": {levels: standardEffortLevels},
+	"claude-opus-4.6":      {levels: standardEffortLevels, thinking: optionalThinking},
+	"claude-sonnet-4.6":    {levels: standardEffortLevels, thinking: optionalThinking},
+	"claude-opus-4.6-1m":   {levels: standardEffortLevels, thinking: optionalThinking},
+	"claude-sonnet-4.6-1m": {levels: standardEffortLevels, thinking: optionalThinking},
 	// GPT 5.6 family: 6-value enum including none (reasoning.effort schema).
 	"gpt-5.6-sol":   {reasoning: true, levels: reasoningEffortLevels},
 	"gpt-5.6-terra": {reasoning: true, levels: reasoningEffortLevels},
@@ -72,7 +87,25 @@ var effortCapabilities = map[string]effortCapability{
 // redacted_thinking blobs that trail tool_use and must be drained and replayed.
 // Unknown models are Claude-compatible (false).
 func IsReasoningModel(kiroModel string) bool {
-	return effortCapabilities[kiroModel].reasoning
+	return modelCapabilities[kiroModel].reasoning
+}
+
+// capabilityOf returns what the given Kiro model accepts. It falls back to the
+// discovered catalog so a model launched after this build still gets its effort
+// and thinking forwarded instead of silently dropped. Discovery only records
+// the Claude-style schema, so a derived capability is never a reasoning model.
+// An unknown model yields the zero value, which supports nothing.
+func capabilityOf(kiroModel string) modelCapability {
+	if capability, ok := modelCapabilities[kiroModel]; ok {
+		return capability
+	}
+	return catalogCapability(kiroModel)
+}
+
+// SupportsThinking reports whether the given Kiro model accepts thinkingType as
+// its thinking.type.
+func SupportsThinking(kiroModel, thinkingType string) bool {
+	return slices.Contains(capabilityOf(kiroModel).thinking, thinkingType)
 }
 
 // ResolveEffort returns the effort level to send for the given Kiro model.
@@ -87,31 +120,20 @@ func ResolveEffort(kiroModel, requested string) string {
 	if requested == "" {
 		return ""
 	}
-	capability, ok := effortCapabilities[kiroModel]
-	if !ok {
-		// Fall back to the discovered catalog so a model launched after this
-		// build still gets its effort forwarded instead of silently dropped.
-		// Discovery only records the Claude-style output_config schema, so a
-		// derived capability is never a reasoning model.
-		enum, found := catalogEffortEnum(kiroModel)
-		if !found || len(enum) == 0 {
-			return ""
-		}
-		capability = effortCapability{levels: enum}
-	}
+	levels := capabilityOf(kiroModel).levels
 	// A capability that reports no effort levels does not support effort at
 	// all. The `auto` SKU is one such model: the backend selects the model and
 	// its capabilities, so any effort request is dropped, never guessed.
-	if len(capability.levels) == 0 {
+	if len(levels) == 0 {
 		return ""
 	}
 	// Enum membership wins: accepts model-specific values like "none" that
 	// are not rankable levels.
-	if slices.Contains(capability.levels, requested) {
+	if slices.Contains(levels, requested) {
 		return requested
 	}
 	if _, valid := effortRank[requested]; !valid {
 		return "" // unrecognized value: drop rather than guess.
 	}
-	return capability.levels[len(capability.levels)-1]
+	return levels[len(levels)-1]
 }

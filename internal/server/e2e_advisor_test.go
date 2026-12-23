@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -277,5 +278,106 @@ func TestE2E_Advisor_ClientToolUseAfterAdvisorIsNotLost(t *testing.T) {
 	}
 	if client.callCount != 2 {
 		t.Errorf("upstream calls = %d, want 2 (executor + advisor, no extra round)", client.callCount)
+	}
+}
+
+// A round that upstream refused or cut off after the server-tool call is
+// incomplete: running the tool and asking again would hide the stop reason.
+func TestE2E_Advisor_IncompleteRoundDoesNotRunTool(t *testing.T) {
+	stops := []struct{ upstream, want string }{
+		{upstream: "CONTENT_FILTERED", want: "refusal"},
+		{upstream: "MAX_TOKENS", want: "max_tokens"},
+	}
+	for _, stop := range stops {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", stop.upstream, stream), func(t *testing.T) {
+				client := &multiResponseClient{responses: [][]any{
+					append(advisorCallEvents(), "metadataEvent", mustJSON(map[string]any{"stopReason": stop.upstream})),
+				}}
+				srv := newE2EServerWithClient(t, client)
+				defer srv.Close()
+
+				req := strings.Replace(advisorNonStreamingRequest, `"max_tokens":1024`, fmt.Sprintf(`"max_tokens":1024,"stream":%t`, stream), 1)
+				resp := postMessages(t, srv.URL, req)
+				defer func() { _ = resp.Body.Close() }()
+				requireStatus(t, resp, 200)
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if !strings.Contains(string(body), `"stop_reason":"`+stop.want+`"`) {
+					t.Errorf("want stop_reason %q in:\n%s", stop.want, body)
+				}
+				if strings.Contains(string(body), "server_tool_use\"") {
+					t.Errorf("the advisor must not run:\n%s", body)
+				}
+				if client.callCount != 1 {
+					t.Errorf("upstream calls = %d, want 1", client.callCount)
+				}
+			})
+		}
+	}
+}
+
+// Text held for a partial tag precedes the advisor call. When releasing it
+// reaches max_tokens the message is over, so the advisor must not run.
+func TestE2E_Advisor_HeldTextReachingMaxTokensDoesNotRunTool(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			client := &multiResponseClient{responses: [][]any{
+				append(textEvents("abc<"), advisorCallEvents()...),
+			}}
+			srv := newE2EServerWithClient(t, client)
+			defer srv.Close()
+
+			req := strings.Replace(advisorNonStreamingRequest, `"max_tokens":1024`, fmt.Sprintf(`"max_tokens":1,"stream":%t`, stream), 1)
+			resp := postMessages(t, srv.URL, req)
+			defer func() { _ = resp.Body.Close() }()
+			requireStatus(t, resp, 200)
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(string(body), `"stop_reason":"max_tokens"`) {
+				t.Errorf("want stop_reason max_tokens in:\n%s", body)
+			}
+			if client.callCount != 1 {
+				t.Errorf("upstream calls = %d, want 1:\n%s", client.callCount, body)
+			}
+		})
+	}
+}
+
+// A retry restarts the whole request, so an empty answer after a completed
+// advisor round is returned as it is instead of consulting the advisor again.
+func TestE2E_Advisor_EmptyAnswerAfterToolRoundIsNotRetried(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			client := &multiResponseClient{responses: [][]any{
+				advisorCallEvents(),
+				advisorAdviceEvents("Start with the contract layer."),
+				{"reasoningContentEvent", mustJSON(map[string]string{"signature": "sig"})},
+			}}
+			srv := newE2EServerWithClient(t, client)
+			defer srv.Close()
+
+			req := strings.Replace(advisorNonStreamingRequest, `"max_tokens":1024`, fmt.Sprintf(`"max_tokens":1024,"stream":%t`, stream), 1)
+			resp := postMessages(t, srv.URL, req)
+			defer func() { _ = resp.Body.Close() }()
+			requireStatus(t, resp, 200)
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(string(body), "advisor_tool_result") {
+				t.Errorf("the advisor result was lost:\n%s", body)
+			}
+			if client.callCount != 3 {
+				t.Errorf("upstream calls = %d, want 3", client.callCount)
+			}
+		})
 	}
 }

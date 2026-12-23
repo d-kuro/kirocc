@@ -30,6 +30,9 @@ type upstreamCapturedEvent struct {
 	CacheReadInputTokens   int     `json:"cache_read_input_tokens,omitzero"`
 	CacheWriteInputTokens  int     `json:"cache_write_input_tokens,omitzero"`
 	TotalTokens            int     `json:"total_tokens,omitzero"`
+	StopReason             string  `json:"stop_reason,omitempty"`
+	RefusalCategory        string  `json:"refusal_category,omitempty"`
+	RefusalExplanation     string  `json:"refusal_explanation,omitempty"`
 	Signature              string  `json:"signature,omitempty"`
 	RedactedContent        string  `json:"redacted_content,omitempty"`
 	ContextUsagePercentage float64 `json:"context_usage_percentage,omitzero"`
@@ -43,7 +46,6 @@ type upstreamAttemptCapture struct {
 	traceID           string
 	attempt           int
 	model             string
-	thinking          bool
 	stream            bool
 	conversationID    string
 	currentContentLen int
@@ -61,7 +63,7 @@ type upstreamAttemptCapture struct {
 	hasRealToolUse          bool
 }
 
-func newUpstreamAttemptCapture(ctx context.Context, enabled bool, payload *kiroproto.Payload, model string, thinking, stream bool, attempt int) *upstreamAttemptCapture {
+func newUpstreamAttemptCapture(ctx context.Context, enabled bool, payload *kiroproto.Payload, model string, stream bool, attempt int) *upstreamAttemptCapture {
 	if !enabled {
 		return nil
 	}
@@ -89,7 +91,6 @@ func newUpstreamAttemptCapture(ctx context.Context, enabled bool, payload *kirop
 		traceID:           traceID,
 		attempt:           attempt,
 		model:             model,
-		thinking:          thinking,
 		stream:            stream,
 		conversationID:    payload.ConversationState.ConversationID,
 		currentContentLen: currentContentLen,
@@ -136,6 +137,9 @@ func (c *upstreamAttemptCapture) recordEvent(e kiroproto.Event) {
 		CacheReadInputTokens:   e.CacheReadInputTokens,
 		CacheWriteInputTokens:  e.CacheWriteInputTokens,
 		TotalTokens:            e.TotalTokens,
+		StopReason:             e.StopReason,
+		RefusalCategory:        e.RefusalCategory,
+		RefusalExplanation:     e.RefusalExplanation,
 		Signature:              e.Signature,
 		RedactedContent:        e.RedactedContent,
 		ContextUsagePercentage: e.ContextUsagePercentage,
@@ -198,7 +202,6 @@ func (c *upstreamAttemptCapture) logCapture(ctx context.Context, reason string) 
 		"attempt", c.attempt,
 		"reason", reason,
 		"model", c.model,
-		"thinking", c.thinking,
 		"stream", c.stream,
 		"conversation_id", c.conversationID,
 	}

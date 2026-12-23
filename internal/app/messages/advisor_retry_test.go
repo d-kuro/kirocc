@@ -108,6 +108,35 @@ func TestConsultAdvisor_EmptyTwiceIsUnavailable(t *testing.T) {
 	}
 }
 
+// The same model usually refuses the same prompt again, and whatever text came
+// before the refusal is incomplete: no retry, no partial advice.
+func TestConsultAdvisor_RefusalIsUnavailable(t *testing.T) {
+	refusal := testutil.BuildFrame("metadataEvent", []byte(`{"stopReason":"CONTENT_FILTERED"}`))
+
+	tests := []struct {
+		name   string
+		stream []byte
+	}{
+		{name: "before any text", stream: refusal},
+		{name: "after partial text", stream: append(textStream("First, "), refusal...)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &scriptedClient{streams: [][]byte{tt.stream}}
+			o := advisorSubcallOrchestrator(client)
+
+			outcome := o.consultAdvisor(t.Context(), "abc123", 0, o.req.Messages)
+
+			if client.callCount != 1 {
+				t.Errorf("upstream calls = %d, want 1", client.callCount)
+			}
+			if outcome.errorCode != anthropic.AdvisorErrorUnavailable || outcome.text != "" {
+				t.Errorf("outcome = %+v, want unavailable without text", outcome)
+			}
+		})
+	}
+}
+
 // A successful first response must not trigger a retry.
 func TestConsultAdvisor_NoRetryOnSuccess(t *testing.T) {
 	client := &scriptedClient{streams: [][]byte{textStream("advice"), textStream("should not be reached")}}

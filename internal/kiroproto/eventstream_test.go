@@ -96,6 +96,41 @@ func TestParseStream_SingleEvents(t *testing.T) {
 			},
 		},
 		{
+			name:      "metadataEvent with stop reason and refusal details",
+			eventType: "metadataEvent",
+			payload: map[string]any{
+				"stopReason": "CONTENT_FILTERED",
+				"stopDetails": map[string]any{
+					"refusal": map[string]any{
+						"category":         "CYBER",
+						"explanation":      "declined",
+						"recommendedModel": "claude-opus-5",
+					},
+				},
+			},
+			check: func(t *testing.T, e Event) {
+				want := Event{
+					Type:               "metadataEvent",
+					StopReason:         StopReasonContentFiltered,
+					RefusalCategory:    "CYBER",
+					RefusalExplanation: "declined",
+				}
+				if e != want {
+					t.Errorf("event = %+v, want %+v", e, want)
+				}
+			},
+		},
+		{
+			name:      "metadataEvent with null stop details",
+			eventType: "metadataEvent",
+			payload:   map[string]any{"stopReason": "END_TURN", "stopDetails": nil},
+			check: func(t *testing.T, e Event) {
+				if want := (Event{Type: "metadataEvent", StopReason: "END_TURN"}); e != want {
+					t.Errorf("event = %+v, want %+v", e, want)
+				}
+			},
+		},
+		{
 			name:      "invalidStateEvent",
 			eventType: "invalidStateEvent",
 			payload:   map[string]string{"reason": "MONTHLY_REQUEST_COUNT", "message": "Monthly limit exceeded"},

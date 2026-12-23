@@ -23,12 +23,22 @@ type Payload struct {
 }
 
 // AdditionalModelRequestFields carries model-specific request options at the
-// request root (sibling of conversationState/profileArn). Exactly one of
-// OutputConfig (Claude family) or Reasoning (GPT 5.6 family) may be set —
-// the backend schemas are mutually exclusive per model.
+// request root (sibling of conversationState/profileArn). OutputConfig and
+// Thinking belong to the Claude family, Reasoning to the GPT 5.6 family; the
+// backend schemas are mutually exclusive per model.
 type AdditionalModelRequestFields struct {
 	OutputConfig *OutputConfig    `json:"output_config,omitempty"`
+	Thinking     *ThinkingConfig  `json:"thinking,omitempty"`
 	Reasoning    *ReasoningConfig `json:"reasoning,omitempty"`
+}
+
+// ThinkingConfig switches thinking on (adaptive) or off (disabled). Several
+// models do not think unless it is sent, whatever the effort.
+type ThinkingConfig struct {
+	Type string `json:"type"`
+	// Display selects summarized or omitted thinking text; the backend
+	// summarizes when it is absent.
+	Display string `json:"display,omitempty"`
 }
 
 // OutputConfig carries the reasoning effort level (low/medium/high/xhigh/max).

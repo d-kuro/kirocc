@@ -32,29 +32,15 @@ func (s *Service) HandleCountTokens(w http.ResponseWriter, r *http.Request) {
 		slog.DebugContext(r.Context(), "count_tokens proceeding without credentials", "err", err)
 	}
 
-	kiroModel, thinking, _, _ := models.Resolve(req.Model, anthropic.HasContext1MBeta(r.Header))
-	if req.IsThinkingEnabled() {
-		thinking = true
-	}
+	kiroModel, suffixThinking, _, _ := models.Resolve(req.Model, anthropic.HasContext1MBeta(r.Header))
 
 	ccSessionID := r.Header.Get(headerCCSessionID)
 
-	// Mirror the live send path so token counts include effort (envState is
-	// derived inside BuildPayload from the system prompt) and the same tool
-	// entries: server-side tool definitions are filtered and replaced by their
-	// synthetic Kiro tools exactly as the live /v1/messages payload does.
-	effort := resolveEffort(r.Context(), kiroModel, req, thinking)
-	tsCtx, advCtx, wsCtx := s.newServerToolContexts(req)
-
-	payload, _, err := reqconv.BuildPayload(req, reqconv.BuildOptions{
-		ProfileARN:     profileARN,
-		ModelID:        kiroModel,
-		ConversationID: ccSessionID,
-		Effort:         effort,
-		ToolSearchCtx:  tsCtx,
-		AdvisorCtx:     advCtx,
-		WebSearchCtx:   wsCtx,
-	})
+	// Same options as the live send path, so server-side tool definitions are
+	// filtered and replaced by their synthetic Kiro tools exactly as the live
+	// /v1/messages payload does.
+	opts := s.buildOptions(r.Context(), req, kiroModel, profileARN, ccSessionID, suffixThinking)
+	payload, _, err := reqconv.BuildPayload(req, opts)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, errTypeInvalidRequest, err.Error())
 		return

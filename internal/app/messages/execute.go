@@ -21,7 +21,6 @@ type invocation struct {
 	model             string
 	responseModel     string
 	contextWindowSize int
-	thinking          bool
 	toolNameMap       map[string]string
 }
 
@@ -31,7 +30,7 @@ type invocation struct {
 // that transparent retry.
 func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, session *streamSession, inv *invocation, attempt int) string {
 	_, short := logging.TraceIDs(ctx)
-	capture := newUpstreamAttemptCapture(ctx, s.captureEnabled, inv.payload, inv.model, inv.thinking, inv.req.Stream, attempt)
+	capture := newUpstreamAttemptCapture(ctx, s.captureEnabled, inv.payload, inv.model, inv.req.Stream, attempt)
 
 	apiResp, err := s.client.GenerateAssistantResponse(ctx, inv.creds.AccessToken, inv.payload, inv.creds.Region)
 	if err != nil {

@@ -1,6 +1,10 @@
 package respconv
 
-import "unicode/utf8"
+import (
+	"unicode/utf8"
+
+	"github.com/d-kuro/kirocc/internal/anthropic"
+)
 
 // applyMaxTokensBudget checks whether adding delta would exceed the max_tokens budget.
 // Uses cumulative rune count / 4 as a token estimate. Returns the (possibly truncated) delta.
@@ -21,7 +25,7 @@ func (a *responseAccumulator) applyMaxTokensBudget(delta string) string {
 	remaining := a.maxTokensBudget*4 - a.outputRuneCount
 	if remaining <= 0 {
 		a.LocalStop = true
-		a.StopReason = StopReasonMaxTokens
+		a.StopReason = anthropic.StopReasonMaxTokens
 		return ""
 	}
 	// Truncate delta to remaining runes.
@@ -31,7 +35,7 @@ func (a *responseAccumulator) applyMaxTokensBudget(delta string) string {
 		if count > remaining {
 			a.outputRuneCount += remaining
 			a.LocalStop = true
-			a.StopReason = StopReasonMaxTokens
+			a.StopReason = anthropic.StopReasonMaxTokens
 			return delta[:i]
 		}
 	}
@@ -39,7 +43,7 @@ func (a *responseAccumulator) applyMaxTokensBudget(delta string) string {
 	a.outputRuneCount += runesInDelta
 	if a.outputRuneCount/4 >= a.maxTokensBudget {
 		a.LocalStop = true
-		a.StopReason = StopReasonMaxTokens
+		a.StopReason = anthropic.StopReasonMaxTokens
 	}
 	return delta
 }
