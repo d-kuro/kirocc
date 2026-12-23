@@ -6,11 +6,39 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
+
+// concatTextDeltas extracts every content_block_delta text_delta from an SSE
+// body in order and returns the concatenated text.
+func concatTextDeltas(t *testing.T, sseBody string) string {
+	t.Helper()
+	var out strings.Builder
+	for line := range strings.SplitSeq(sseBody, "\n") {
+		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data: ")
+		if !ok {
+			continue
+		}
+		var ev struct {
+			Type  string `json:"type"`
+			Delta struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"delta"`
+		}
+		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+			continue
+		}
+		if ev.Type == "content_block_delta" && ev.Delta.Type == "text_delta" {
+			out.WriteString(ev.Delta.Text)
+		}
+	}
+	return out.String()
+}
 
 func TestSSEWriter_TextOnly(t *testing.T) {
 	w := httptest.NewRecorder()
@@ -666,5 +694,134 @@ func TestSSEWriter_RedactedOnly_StillEmitted(t *testing.T) {
 	}
 	if !sw.IsEmptyVisibleEndTurn() {
 		t.Fatal("reasoning-only round must still be flagged for retry")
+	}
+}
+
+// Text held back for a partial <thinking> tag or stop sequence must reach the
+// client before the server tool call that ends the round.
+func TestSSEWriter_WriteServerToolUse_FlushesHeldText(t *testing.T) {
+	stop := []string{"</output>"}
+	tests := []struct {
+		name       string
+		stop       []string
+		events     []kiroproto.Event
+		nextRound  string
+		wantText   string
+		wantBlocks []string
+	}{
+		{
+			name:       "partial thinking tag",
+			events:     []kiroproto.Event{{Type: kiroproto.EventAssistantResponse, Content: "5 < 6 and 7 <"}},
+			nextRound:  "done",
+			wantText:   "5 < 6 and 7 <done",
+			wantBlocks: []string{"text", "server_tool_use", "tool_search_tool_result", "text"},
+		},
+		{
+			name:       "stop sequence prefix",
+			stop:       stop,
+			events:     []kiroproto.Event{{Type: kiroproto.EventAssistantResponse, Content: "Searching for tools now."}},
+			nextRound:  "This is the answer.",
+			wantText:   "Searching for tools now.This is the answer.",
+			wantBlocks: []string{"text", "server_tool_use", "tool_search_tool_result", "text"},
+		},
+		{
+			name: "redacted blob after the held text",
+			stop: stop,
+			events: []kiroproto.Event{
+				{Type: kiroproto.EventAssistantResponse, Content: "Searching for tools now."},
+				{Type: kiroproto.EventReasoningContent, RedactedContent: "blob"},
+			},
+			nextRound:  "This is the answer.",
+			wantText:   "Searching for tools now.This is the answer.",
+			wantBlocks: []string{"text", "redacted_thinking", "server_tool_use", "tool_search_tool_result", "text"},
+		},
+		{
+			name:       "message ends without another round",
+			stop:       stop,
+			events:     []kiroproto.Event{{Type: kiroproto.EventAssistantResponse, Content: "Searching for tools now."}},
+			wantText:   "Searching for tools now.",
+			wantBlocks: []string{"text", "server_tool_use", "tool_search_tool_result"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			sw := NewSSEWriter(t.Context(), w, "claude-sonnet-4.6", 200000, tt.stop, 0, 0)
+			for _, e := range tt.events {
+				sw.HandleEvent(e)
+			}
+			sw.WriteServerToolUse("srvtoolu_1", "tool_search", `{"query":"x"}`)
+			sw.WriteToolSearchResult("srvtoolu_1", []string{"Read"})
+			if tt.nextRound != "" {
+				sw.ResetAccumulator(200000, tt.stop, 0, 0)
+				sw.HandleEvent(kiroproto.Event{Type: kiroproto.EventAssistantResponse, Content: tt.nextRound})
+			}
+			if err := sw.Finish(); err != nil {
+				t.Fatalf("Finish: %v", err)
+			}
+
+			body := w.Body.String()
+			if got := concatTextDeltas(t, body); got != tt.wantText {
+				t.Errorf("text = %q, want %q", got, tt.wantText)
+			}
+			blocks, indices := sseBlockOrder(t, body)
+			if !slices.Equal(blocks, tt.wantBlocks) {
+				t.Errorf("blocks = %v, want %v", blocks, tt.wantBlocks)
+			}
+			assertContiguousIndices(t, indices)
+			assertBlocksClosed(t, body)
+		})
+	}
+}
+
+// assertBlocksClosed checks that each content block stops before the next one
+// starts.
+func assertBlocksClosed(t *testing.T, body string) {
+	t.Helper()
+	open := false
+	for line := range strings.SplitSeq(body, "\n") {
+		switch line {
+		case "event: content_block_start":
+			if open {
+				t.Fatalf("content block started before the previous one stopped:\n%s", body)
+			}
+			open = true
+		case "event: content_block_stop":
+			if !open {
+				t.Fatalf("content_block_stop without an open block:\n%s", body)
+			}
+			open = false
+		}
+	}
+	if open {
+		t.Fatalf("last content block never stopped:\n%s", body)
+	}
+}
+
+// An unmarshalable delta must be dropped, not written as an SSE event with
+// broken JSON.
+func TestSSEWriter_WriteDelta_InvalidUTF8(t *testing.T) {
+	w := httptest.NewRecorder()
+	sw := NewSSEWriter(t.Context(), w, "claude-sonnet-4.6", 200000, nil, 0, 0)
+
+	sw.HandleEvent(kiroproto.Event{Type: kiroproto.EventAssistantResponse, Content: "abc\xffdef"})
+	sw.HandleEvent(kiroproto.Event{Type: kiroproto.EventAssistantResponse, Content: "next"})
+	if err := sw.Finish(); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+
+	body := w.Body.String()
+	for line := range strings.SplitSeq(body, "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal([]byte(data), &v); err != nil {
+			t.Errorf("SSE data line is not valid JSON: %q: %v", data, err)
+		}
+	}
+	if got := concatTextDeltas(t, body); got != "next" {
+		t.Errorf("text = %q, want %q", got, "next")
 	}
 }

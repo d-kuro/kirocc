@@ -211,14 +211,7 @@ func (s *SSEWriter) Finish() error {
 		}
 		s.pendingRedacted = s.pendingRedacted[:keep]
 	}
-	if thinkingDelta != "" {
-		s.writeThinkingDelta(EventDelta{ThinkingDelta: thinkingDelta})
-	}
-	if textDelta != "" {
-		s.fireVisibleOutput()
-		s.switchBlock(anthropic.BlockTypeText)
-		s.writeDelta("text_delta", "text", textDelta)
-	}
+	s.writeHeldDeltas(textDelta, thinkingDelta)
 
 	// Tool and reasoning-only rounds retain their blobs even without a next
 	// text block to flush them. IsEmptyVisibleEndTurn still detects retries.
@@ -245,6 +238,32 @@ func (s *SSEWriter) Finish() error {
 		"type": "message_stop",
 	})
 	return s.writeErr
+}
+
+// flushHeldContent ends the round's content before a server tool block. The
+// accumulator may still hold a partial <thinking> tag or stop-sequence prefix,
+// which ResetAccumulator would discard. Blobs that arrived after the held
+// content stay pending so the content keeps its place in the open block.
+func (s *SSEWriter) flushHeldContent() {
+	textDelta, thinkingDelta := s.acc.FinalizeStream()
+	if textDelta == "" && thinkingDelta == "" {
+		return
+	}
+	trailing := s.pendingRedacted[s.pendingRedactedBeforeText:]
+	s.pendingRedacted = s.pendingRedacted[:s.pendingRedactedBeforeText]
+	s.writeHeldDeltas(textDelta, thinkingDelta)
+	s.pendingRedacted = trailing
+}
+
+func (s *SSEWriter) writeHeldDeltas(textDelta, thinkingDelta string) {
+	if thinkingDelta != "" {
+		s.writeThinkingDelta(EventDelta{ThinkingDelta: thinkingDelta})
+	}
+	if textDelta != "" {
+		s.fireVisibleOutput()
+		s.switchBlock(anthropic.BlockTypeText)
+		s.writeDelta("text_delta", "text", textDelta)
+	}
 }
 
 func (s *SSEWriter) ensureStarted() {
@@ -525,7 +544,11 @@ func (s *SSEWriter) captureWriterError() {
 
 // writeDelta writes a content_block_delta SSE event with a single string field.
 func (s *SSEWriter) writeDelta(deltaType, fieldName, value string) {
-	escaped, _ := json.Marshal(value)
+	escaped, err := json.Marshal(value)
+	if err != nil {
+		slog.ErrorContext(s.ctx, "SSE JSON marshal failed", "event", deltaType, "err", err)
+		return
+	}
 	s.writeRawSSE("content_block_delta",
 		`{"type":"content_block_delta","index":%d,"delta":{"type":"%s","%s":%s}}`,
 		s.blockIndex, deltaType, fieldName, escaped)
