@@ -118,7 +118,7 @@ func (c *Context) Consume() bool {
 // model calls to request advice.
 func (c *Context) KiroToolEntry() kiroproto.ToolEntry {
 	return kiroproto.ToolEntry{
-		ToolSpecification: &kiroproto.ToolSpecification{
+		ToolSpecification: kiroproto.ToolSpecification{
 			Name:        KiroToolName,
 			Description: toolDescription,
 			InputSchema: kiroproto.InputSchema{

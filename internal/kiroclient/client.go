@@ -21,27 +21,25 @@ import (
 )
 
 const (
-	amzTarget = "AmazonCodeWhispererStreamingService.GenerateAssistantResponse"
+	amzTarget = "KiroRuntimeService.GenerateAssistantResponse"
 	// maxAttempts is the total number of request attempts (initial + retries).
-	// kiro-cli advertises this verbatim in the amz-sdk-request header
-	// (attempt=N; max=3, still observed in the 2.10.0 capture), so the loop
-	// count and the header stay consistent.
+	// The amz-sdk-request and x-amzn-kiro-attempt headers advertise it, so the
+	// loop count and the headers stay consistent.
 	maxAttempts    = 3
 	baseRetryDelay = 1 * time.Second
 )
 
-// User-Agent version components, pinned to the kiro-cli release we emulate.
-// Bump these together when targeting a new kiro-cli version; the
-// TestUserAgent_Documents2100 drift guard fails if the assembled strings change.
+// User-Agent components, pinned to the kiro-cli release we emulate. When
+// targeting a new release, also check amzTarget here and in kirocatalog, and the
+// x-amzn-kiro-* headers. TestUserAgent_MatchesKiroCLI pins the assembled strings.
 const (
-	appVersion              = "2.10.0"
-	awsSDKRustVersion       = "1.3.15"
-	codewhispererAPIVersion = "0.1.17593"
-)
+	appVersion   = "3.14.0"
+	kasVersion   = "0.66.182"
+	awsSDK       = "aws-sdk-js/1.0.0"
+	uaClientInfo = "KiroCLI/" + appVersion + " KAS/" + kasVersion + " os/macos md/appVersion-" + appVersion + " app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive"
 
-var (
-	userAgentValue    = fmt.Sprintf("aws-sdk-rust/%s ua/2.1 api/codewhispererstreaming/%s os/macos lang/rust/1.92.0 md/appVersion-%s app/AmazonQ-For-CLI", awsSDKRustVersion, codewhispererAPIVersion, appVersion)
-	amzUserAgentValue = fmt.Sprintf("aws-sdk-rust/%s ua/2.1 api/codewhispererstreaming/%s os/macos lang/rust/1.92.0 m/F app/AmazonQ-For-CLI", awsSDKRustVersion, codewhispererAPIVersion)
+	userAgentValue    = awsSDK + " ua/2.1 os/darwin#27.3.0 lang/js md/nodejs#22.23.4 api/kiroruntime#1.0.0 m/N " + uaClientInfo
+	amzUserAgentValue = awsSDK + " " + uaClientInfo
 )
 
 // Client is the interface for calling the Kiro API.
@@ -255,6 +253,8 @@ func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string
 		req.Header.Set("x-amzn-codewhisperer-optout", "false")
 		req.Header.Set("amz-sdk-invocation-id", invocationID)
 		req.Header.Set("amz-sdk-request", fmt.Sprintf("attempt=%d; max=%d", attempt+1, maxAttempts))
+		req.Header.Set("x-amzn-kiro-attempt", fmt.Sprintf("%d;max=%d", attempt+1, maxAttempts))
+		req.Header.Set("x-amzn-kiro-fallback", "0;max=0")
 
 		slog.DebugContext(ctx, "kiro request headers",
 			"trace_id", traceID,

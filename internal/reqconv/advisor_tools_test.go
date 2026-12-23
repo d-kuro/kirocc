@@ -26,12 +26,7 @@ func toolNames(t *testing.T, req *anthropic.Request, opts BuildOptions) []string
 	}
 	var names []string
 	for _, e := range ctx.Tools {
-		switch {
-		case e.ToolSpecification != nil:
-			names = append(names, e.ToolSpecification.Name)
-		case e.CachePoint != nil:
-			names = append(names, "<cachePoint>")
-		}
+		names = append(names, e.ToolSpecification.Name)
 	}
 	return names
 }
@@ -80,34 +75,6 @@ func TestBuildPayloadInjectsSyntheticAdvisorTool(t *testing.T) {
 
 	got := toolNames(t, req, BuildOptions{ModelID: "claude-sonnet-4.6", AdvisorCtx: advCtx})
 	want := []string{"Read", advisor.KiroToolName}
-	if len(got) != len(want) {
-		t.Fatalf("tools = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("tools = %v, want %v", got, want)
-		}
-	}
-}
-
-// Cache points are placed by walking tools and converted entries in lockstep,
-// so filtering only one side would shift every later cache point.
-func TestBuildPayloadKeepsCachePointsAlignedWhenAdvisorIsFiltered(t *testing.T) {
-	req := &anthropic.Request{
-		Model:    "claude-sonnet-4-6",
-		Messages: []anthropic.Message{{Role: "user", Content: anthropic.MessageContent{Text: "hi"}}},
-		Tools: []anthropic.Tool{
-			{Type: anthropic.ToolTypeAdvisor, Name: anthropic.AdvisorToolName, Model: "claude-opus-5"},
-			{Name: "Read", Description: "read", InputSchema: map[string]any{"type": "object"}},
-			{
-				Name: "Write", Description: "write", InputSchema: map[string]any{"type": "object"},
-				CacheControl: &anthropic.CacheControl{Type: "ephemeral"},
-			},
-		},
-	}
-
-	got := toolNames(t, req, BuildOptions{ModelID: "claude-sonnet-4.6"})
-	want := []string{"Read", "Write", "<cachePoint>"}
 	if len(got) != len(want) {
 		t.Fatalf("tools = %v, want %v", got, want)
 	}

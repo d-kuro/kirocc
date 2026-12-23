@@ -93,7 +93,7 @@ func TestE2E_WebSearch_NonStreaming(t *testing.T) {
 		t.Fatalf("first payload tools = %+v, want exactly the synthetic web_search", mctx)
 	}
 	spec := mctx.Tools[0].ToolSpecification
-	if spec == nil || spec.Name != "web_search" {
+	if spec.Name != "web_search" {
 		t.Fatalf("tool = %+v, want web_search", spec)
 	}
 	if props, _ := spec.InputSchema.JSON["properties"].(map[string]any); props["query"] == nil {

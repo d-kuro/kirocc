@@ -206,9 +206,6 @@ func TestErrorCode(t *testing.T) {
 func TestKiroToolEntryHasQuerySchema(t *testing.T) {
 	c := NewContext([]anthropic.Tool{webSearchTool()}, &stubProvider{}, 0)
 	entry := c.KiroToolEntry()
-	if entry.ToolSpecification == nil {
-		t.Fatal("KiroToolEntry has no tool specification")
-	}
 	if entry.ToolSpecification.Name != KiroToolName {
 		t.Errorf("name = %q, want %q", entry.ToolSpecification.Name, KiroToolName)
 	}

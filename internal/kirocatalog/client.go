@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	amzTarget = "AmazonCodeWhispererService.ListAvailableModels"
+	amzTarget = "KiroControlPlaneBearerService.ListAvailableModels"
 	// origin identifies the calling surface. The field is required and enum
 	// validated; KIRO_CLI is the value kiro-cli itself sends.
 	origin = "KIRO_CLI"

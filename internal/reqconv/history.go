@@ -128,8 +128,8 @@ func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolRes
 		case "assistant":
 			content := ExtractTextContent(msg.Content)
 			// Generate a deterministic messageId from content + toolUseIDs.
-			// v3 captures show messageId must be stable across requests for the same
-			// assistant history entry. Using SHA1-based UUID ensures this.
+			// It must be stable across requests for the same assistant history
+			// entry; a SHA1-based UUID ensures this.
 			allToolUses := ExtractToolUses(msg.Content)
 			for i := range allToolUses {
 				allToolUses[i].Name = nameMap.Shorten(allToolUses[i].Name)
@@ -146,8 +146,7 @@ func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolRes
 				Content:   content,
 			}
 
-			// v2 captures show thinking blocks are NOT included in history toolUses.
-			// Only real tool_use blocks are included.
+			// kiro-cli leaves thinking blocks out of history toolUses.
 			if len(allToolUses) > 0 {
 				arm.ToolUses = allToolUses
 

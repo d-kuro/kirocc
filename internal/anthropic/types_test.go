@@ -138,7 +138,7 @@ func TestSystemPrompt_UnmarshalJSON_String(t *testing.T) {
 }
 
 func TestSystemPrompt_UnmarshalJSON_Array(t *testing.T) {
-	raw := `[{"type":"text","text":"Part 1","cache_control":{"type":"ephemeral"}},{"type":"text","text":"Part 2"}]`
+	raw := `[{"type":"text","text":"Part 1"},{"type":"text","text":"Part 2"}]`
 	var sp SystemPrompt
 	if err := json.Unmarshal([]byte(raw), &sp); err != nil {
 		t.Fatal(err)
@@ -148,12 +148,6 @@ func TestSystemPrompt_UnmarshalJSON_Array(t *testing.T) {
 	}
 	if sp.Blocks[0].Text != "Part 1" {
 		t.Fatalf("block[0].Text = %q", sp.Blocks[0].Text)
-	}
-	if sp.Blocks[0].CacheControl == nil || sp.Blocks[0].CacheControl.Type != "ephemeral" {
-		t.Fatal("expected cache_control on block[0]")
-	}
-	if sp.Blocks[1].CacheControl != nil {
-		t.Fatal("expected no cache_control on block[1]")
 	}
 }
 
@@ -209,28 +203,6 @@ func TestRequest_UnmarshalJSON_Full(t *testing.T) {
 	}
 	if len(req.Tools) != 1 || req.Tools[0].Name != "get_weather" {
 		t.Fatalf("tools: %+v", req.Tools)
-	}
-}
-
-func TestContentBlock_CacheControl(t *testing.T) {
-	raw := `{"type":"text","text":"cached","cache_control":{"type":"ephemeral"}}`
-	var b ContentBlock
-	if err := json.Unmarshal([]byte(raw), &b); err != nil {
-		t.Fatal(err)
-	}
-	if b.CacheControl == nil || b.CacheControl.Type != "ephemeral" {
-		t.Fatal("expected cache_control")
-	}
-}
-
-func TestTool_CacheControl(t *testing.T) {
-	raw := `{"name":"t","description":"d","input_schema":{},"cache_control":{"type":"ephemeral"}}`
-	var tool Tool
-	if err := json.Unmarshal([]byte(raw), &tool); err != nil {
-		t.Fatal(err)
-	}
-	if tool.CacheControl == nil || tool.CacheControl.Type != "ephemeral" {
-		t.Fatal("expected cache_control on tool")
 	}
 }
 

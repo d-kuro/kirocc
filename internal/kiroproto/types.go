@@ -12,7 +12,6 @@ const (
 	AgentTaskTypeVibe       = "vibe"
 	ToolResultStatusSuccess = "success"
 	ToolResultStatusError   = "error"
-	ThinkingToolName        = "thinking"
 )
 
 // Payload is the top-level request body for the Kiro API.
@@ -73,40 +72,17 @@ type UserInputMessage struct {
 	Origin                  string                   `json:"origin,omitempty"`
 	UserInputMessageContext *UserInputMessageContext `json:"userInputMessageContext,omitempty"`
 	Images                  []Image                  `json:"images,omitempty"`
-	CachePoint              *CachePoint              `json:"cachePoint,omitempty"`
 }
 
-// UserInputMessageContext holds the environment state, tools, and tool results.
+// UserInputMessageContext holds the tools and tool results.
 type UserInputMessageContext struct {
-	EnvState    *EnvState    `json:"envState,omitempty"`
 	Tools       []ToolEntry  `json:"tools,omitempty"`
 	ToolResults []ToolResult `json:"toolResults,omitempty"`
 }
 
-// EnvState describes the client's environment. kiro-cli 2.10.0 sends this on the
-// current message's userInputMessageContext (never on history entries) so the
-// backend model knows the operating system and working directory.
-type EnvState struct {
-	OperatingSystem         string `json:"operatingSystem,omitempty"`
-	CurrentWorkingDirectory string `json:"currentWorkingDirectory,omitempty"`
-}
-
-// ToolEntry is a union type in the tools array: either a toolSpecification or a cachePoint.
+// ToolEntry is an element of the tools array.
 type ToolEntry struct {
-	ToolSpecification *ToolSpecification `json:"toolSpecification,omitempty"`
-	CachePoint        *CachePoint        `json:"cachePoint,omitempty"`
-}
-
-// MarshalJSONTo produces either {"toolSpecification": ...} or {"cachePoint": ...}.
-func (te ToolEntry) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if te.CachePoint != nil {
-		return json.MarshalEncode(enc, struct {
-			CachePoint *CachePoint `json:"cachePoint"`
-		}{CachePoint: te.CachePoint})
-	}
-	return json.MarshalEncode(enc, struct {
-		ToolSpecification *ToolSpecification `json:"toolSpecification"`
-	}{ToolSpecification: te.ToolSpecification})
+	ToolSpecification ToolSpecification `json:"toolSpecification"`
 }
 
 // ToolSpecification defines a tool in the Kiro API.
@@ -146,11 +122,6 @@ type ImageSource struct {
 	Bytes string `json:"bytes"`
 }
 
-// CachePoint represents a cache point marker.
-type CachePoint struct {
-	Type string `json:"type"`
-}
-
 // HistoryEntry is a union: either userInputMessage or assistantResponseMessage.
 type HistoryEntry struct {
 	UserInputMessage         *HistoryUserInputMessage  `json:"userInputMessage,omitempty"`
@@ -179,19 +150,17 @@ type HistoryUserInputMessage struct {
 	Origin                  string                   `json:"origin,omitempty"`
 	UserInputMessageContext *UserInputMessageContext `json:"userInputMessageContext,omitempty"`
 	Images                  []Image                  `json:"images,omitempty"`
-	CachePoint              *CachePoint              `json:"cachePoint,omitempty"`
 }
 
 // AssistantResponseMessage is an assistant message within history.
 // Field declaration order is the wire order (HistoryEntry.MarshalJSONTo
-// re-marshals the struct): reasoningContent must sit between toolUses and
-// cachePoint to match kiro-cli captures.
+// re-marshals the struct): reasoningContent must follow toolUses to match
+// kiro-cli captures.
 type AssistantResponseMessage struct {
 	MessageID        string            `json:"messageId,omitempty"`
 	Content          string            `json:"content"`
 	ToolUses         []HistoryToolUse  `json:"toolUses,omitempty"`
 	ReasoningContent *ReasoningContent `json:"reasoningContent,omitempty"`
-	CachePoint       *CachePoint       `json:"cachePoint,omitempty"`
 }
 
 // ReasoningContent carries the opaque redacted reasoning blob that GPT 5.6

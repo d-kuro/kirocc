@@ -109,9 +109,9 @@ func TestPayload_MarshalJSON_WithHistory(t *testing.T) {
 	}
 }
 
-func TestToolEntry_MarshalJSON_Specification(t *testing.T) {
+func TestToolEntry_MarshalJSON(t *testing.T) {
 	te := ToolEntry{
-		ToolSpecification: &ToolSpecification{
+		ToolSpecification: ToolSpecification{
 			Name:        "get_weather",
 			Description: "Get weather",
 			InputSchema: InputSchema{JSON: map[string]any{"type": "object"}},
@@ -121,35 +121,9 @@ func TestToolEntry_MarshalJSON_Specification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m map[string]any
-	if err := json.Unmarshal(data, &m); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := m["toolSpecification"]; !ok {
-		t.Fatal("expected toolSpecification key")
-	}
-	if _, ok := m["cachePoint"]; ok {
-		t.Fatal("should not have cachePoint")
-	}
-}
-
-func TestToolEntry_MarshalJSON_CachePoint(t *testing.T) {
-	te := ToolEntry{
-		CachePoint: &CachePoint{Type: "default"},
-	}
-	data, err := json.Marshal(te)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(data, &m); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := m["cachePoint"]; !ok {
-		t.Fatal("expected cachePoint key")
-	}
-	if _, ok := m["toolSpecification"]; ok {
-		t.Fatal("should not have toolSpecification")
+	want := `{"toolSpecification":{"name":"get_weather","description":"Get weather","inputSchema":{"json":{"type":"object"}}}}`
+	if string(data) != want {
+		t.Fatalf("json = %s, want %s", data, want)
 	}
 }
 
@@ -186,7 +160,7 @@ func TestAssistantResponseMessage_ReasoningContent(t *testing.T) {
 		wantKeyOrder []string // exact wire order of present keys
 	}{
 		{
-			name: "redacted content is emitted between toolUses and cachePoint",
+			name: "redacted content is emitted after toolUses",
 			arm: AssistantResponseMessage{
 				MessageID: "mid",
 				Content:   "",
@@ -194,10 +168,9 @@ func TestAssistantResponseMessage_ReasoningContent(t *testing.T) {
 				ReasoningContent: &ReasoningContent{
 					RedactedContent: "base64blob",
 				},
-				CachePoint: &CachePoint{Type: "default"},
 			},
 			wantKey:      true,
-			wantKeyOrder: []string{"messageId", "content", "toolUses", "reasoningContent", "cachePoint"},
+			wantKeyOrder: []string{"messageId", "content", "toolUses", "reasoningContent"},
 		},
 		{
 			name:    "nil reasoning content omits the key",
@@ -230,6 +203,17 @@ func TestAssistantResponseMessage_ReasoningContent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPayload_FieldOrder(t *testing.T) {
+	data, err := json.Marshal(Payload{
+		ProfileARN:                   "arn:test",
+		AdditionalModelRequestFields: &AdditionalModelRequestFields{OutputConfig: &OutputConfig{Effort: "xhigh"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertKeyOrder(t, data, []string{"conversationState", "profileArn", "additionalModelRequestFields"})
 }
 
 // assertKeyOrder verifies top-level JSON keys appear in the given order.
@@ -313,7 +297,7 @@ func TestUserInputMessage_OmitEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	// These should be omitted
-	for _, key := range []string{"userInputMessageContext", "images", "cachePoint"} {
+	for _, key := range []string{"userInputMessageContext", "images"} {
 		if _, ok := m[key]; ok {
 			t.Fatalf("%s should be omitted when empty", key)
 		}

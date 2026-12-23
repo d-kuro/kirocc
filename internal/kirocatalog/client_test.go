@@ -75,8 +75,8 @@ func TestClient_List(t *testing.T) {
 	if gotPath != "/" {
 		t.Errorf("path = %q, want /", gotPath)
 	}
-	if gotTarget != amzTarget {
-		t.Errorf("X-Amz-Target = %q, want %q", gotTarget, amzTarget)
+	if want := "KiroControlPlaneBearerService.ListAvailableModels"; gotTarget != want {
+		t.Errorf("X-Amz-Target = %q, want %q", gotTarget, want)
 	}
 	if gotAuth != "Bearer tok" {
 		t.Errorf("Authorization = %q, want %q", gotAuth, "Bearer tok")

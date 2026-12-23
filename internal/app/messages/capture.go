@@ -60,7 +60,6 @@ type upstreamAttemptCapture struct {
 	toolUseEventCount       int
 	toolUseNames            map[string]int
 	hasVisibleText          bool
-	hasRealToolUse          bool
 }
 
 func newUpstreamAttemptCapture(ctx context.Context, enabled bool, payload *kiroproto.Payload, model string, stream bool, attempt int) *upstreamAttemptCapture {
@@ -162,9 +161,6 @@ func (c *upstreamAttemptCapture) recordEvent(e kiroproto.Event) {
 		c.toolUseEventCount++
 		if e.ToolName != "" {
 			c.toolUseNames[e.ToolName]++
-			if e.ToolName != kiroproto.ThinkingToolName {
-				c.hasRealToolUse = true
-			}
 		}
 	}
 }
@@ -189,7 +185,6 @@ func (c *upstreamAttemptCapture) logAttrs() []any {
 		"tool_use_event_count", c.toolUseEventCount,
 		"tool_use_names", c.toolUseNameList(),
 		"has_visible_text", c.hasVisibleText,
-		"has_real_tool_use", c.hasRealToolUse,
 	}
 }
 
