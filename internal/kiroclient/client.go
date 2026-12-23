@@ -250,7 +250,8 @@ func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string
 		req.Header.Set("X-Amz-Target", amzTarget)
 		req.Header.Set("User-Agent", userAgentValue)
 		req.Header.Set("x-amz-user-agent", amzUserAgentValue)
-		req.Header.Set("x-amzn-codewhisperer-optout", "false")
+		// Keep the user's prompts and code out of Kiro's service improvement data.
+		req.Header.Set("x-amzn-codewhisperer-optout", "true")
 		req.Header.Set("amz-sdk-invocation-id", invocationID)
 		req.Header.Set("amz-sdk-request", fmt.Sprintf("attempt=%d; max=%d", attempt+1, maxAttempts))
 		req.Header.Set("x-amzn-kiro-attempt", fmt.Sprintf("%d;max=%d", attempt+1, maxAttempts))

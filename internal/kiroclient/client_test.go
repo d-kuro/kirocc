@@ -71,6 +71,9 @@ func TestHTTPClient_CorrectHeaders(t *testing.T) {
 		if r.Header.Get("x-amzn-kiro-fallback") != "0;max=0" {
 			t.Errorf("wrong x-amzn-kiro-fallback: %q", r.Header.Get("x-amzn-kiro-fallback"))
 		}
+		if r.Header.Get("x-amzn-codewhisperer-optout") != "true" {
+			t.Errorf("wrong x-amzn-codewhisperer-optout: %q", r.Header.Get("x-amzn-codewhisperer-optout"))
+		}
 		if r.Header.Get("Accept") != "*/*" {
 			t.Errorf("wrong Accept: %q", r.Header.Get("Accept"))
 		}
