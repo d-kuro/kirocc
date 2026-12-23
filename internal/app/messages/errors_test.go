@@ -8,13 +8,23 @@ import (
 	"testing"
 
 	"github.com/d-kuro/kirocc/internal/kiroclient"
+	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
 
 func TestUpstreamCallError(t *testing.T) {
+	documents := []kiroproto.Document{{Name: "document", Format: "pdf"}}
+	payloadWithCurrentDocument := kiroproto.Payload{ConversationState: kiroproto.ConversationState{
+		CurrentMessage: kiroproto.CurrentMessage{UserInputMessage: kiroproto.UserInputMessage{Documents: documents}},
+	}}
+	payloadWithHistoryDocument := kiroproto.Payload{ConversationState: kiroproto.ConversationState{History: []kiroproto.HistoryEntry{
+		{AssistantResponseMessage: &kiroproto.AssistantResponseMessage{}},
+		{UserInputMessage: &kiroproto.UserInputMessage{Documents: documents}},
+	}}}
 	longMessage := strings.Repeat("x", 400)
 	tests := []struct {
 		name           string
 		err            error
+		payload        kiroproto.Payload
 		wantStatus     int
 		wantType       string
 		wantMessage    string
@@ -99,6 +109,39 @@ func TestUpstreamCallError(t *testing.T) {
 			wantMessage: "A maximum of 100 PDF pages may be provided.",
 		},
 		{
+			// Kiro does not say what is wrong with a corrupted PDF. Claude Code
+			// drops the documents on this wording, which gets the session going.
+			name:        "invalid body with a document in history blames the PDF",
+			err:         &kiroclient.UpstreamError{Status: 400, Reason: "REQUEST_BODY_INVALID", Message: "Improperly formed request."},
+			payload:     payloadWithHistoryDocument,
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "The PDF specified was not valid. Kiro answered: Improperly formed request.",
+		},
+		{
+			name:        "invalid body with a document in the current message blames the PDF",
+			err:         &kiroclient.UpstreamError{Status: 400, Reason: "REQUEST_BODY_INVALID", Message: "Improperly formed request."},
+			payload:     payloadWithCurrentDocument,
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "The PDF specified was not valid. Kiro answered: Improperly formed request.",
+		},
+		{
+			name:        "invalid body without documents keeps the Kiro message",
+			err:         &kiroclient.UpstreamError{Status: 400, Reason: "REQUEST_BODY_INVALID", Message: "Improperly formed request."},
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "Improperly formed request.",
+		},
+		{
+			name:        "other rejection with a document keeps the Kiro message",
+			err:         &kiroclient.UpstreamError{Status: 400, Reason: "CONTENT_LENGTH_EXCEEDS_THRESHOLD", Message: "Input is too long."},
+			payload:     payloadWithCurrentDocument,
+			wantStatus:  http.StatusBadRequest,
+			wantType:    "invalid_request_error",
+			wantMessage: "Input is too long.",
+		},
+		{
 			name:        "503 stays a retryable api error",
 			err:         &kiroclient.UpstreamError{Status: 503},
 			wantStatus:  http.StatusBadGateway,
@@ -164,7 +207,7 @@ func TestUpstreamCallError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			final := upstreamCallError(tt.err, "claude-x-1")
+			final := upstreamCallError(tt.err, "claude-x-1", &tt.payload)
 			if final.status != tt.wantStatus {
 				t.Errorf("status = %d, want %d", final.status, tt.wantStatus)
 			}

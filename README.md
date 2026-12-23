@@ -420,7 +420,7 @@ The picker shows them under "From gateway" using the `display_name` values above
 - `text` → inlined as text.
 - `url`, `file`, `content` and other media types → replaced by a note that tells the model the document is not attached.
 
-Kiro accepts at most 5 documents per message and 100 pages per PDF. From the sixth document of a message on, the model gets the same kind of note. A PDF that is too long or password protected fails with the Anthropic error message that Claude Code recognizes. `citations` is ignored.
+Kiro accepts at most 5 PDFs per message and 100 pages per PDF. The sixth PDF of a message and any after it are replaced by the same kind of note. A PDF that is corrupted, too long or password protected fails with the wording of the Anthropic API, which Claude Code recognizes. `citations` is ignored.
 
 ### Tool Search
 

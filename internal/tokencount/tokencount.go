@@ -86,6 +86,9 @@ const maxImageTokens = 1600
 // (nearly empty page) to 3,250 (dense page) tokens on Claude models.
 const tokensPerPDFPage = 3000
 
+// maxPDFPages is the most pages Kiro accepts in one PDF.
+const maxPDFPages = 100
+
 // CountPayload counts the prompt tokens for a Kiro payload while excluding
 // base64 data from the tiktoken pass. The raw base64 of an image or PDF
 // tokenizes into millions of tokens, which does not reflect how the backend
@@ -172,7 +175,7 @@ func estimatePDFTokens(b64 string) int {
 		return 0
 	}
 	raw, _ := base64.StdEncoding.DecodeString(b64)
-	return max(len(pdfPageObject.FindAllIndex(raw, -1)), 1) * tokensPerPDFPage
+	return max(len(pdfPageObject.FindAllIndex(raw, maxPDFPages)), 1) * tokensPerPDFPage
 }
 
 // estimateImageTokens approximates the token cost of a single base64 image using

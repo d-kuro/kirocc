@@ -35,7 +35,7 @@ func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, sess
 	apiResp, err := s.client.GenerateAssistantResponse(ctx, inv.creds.AccessToken, inv.payload, inv.creds.Region)
 	if err != nil {
 		logUpstreamError(ctx, short, err)
-		final := upstreamCallError(err, inv.req.Model)
+		final := upstreamCallError(err, inv.req.Model, inv.payload)
 		if session != nil {
 			_ = session.WriteFinalError(final, nil)
 		} else {

@@ -157,6 +157,7 @@ func TestCountPayload_Documents(t *testing.T) {
 			want int
 		}{
 			{"three pages", pdf(3), 3 * tokensPerPDFPage},
+			{"more pages than Kiro accepts", pdf(150), maxPDFPages * tokensPerPDFPage},
 			{"pages hidden in compressed objects", pdf(0), tokensPerPDFPage},
 			{"not base64", "***", tokensPerPDFPage},
 		}

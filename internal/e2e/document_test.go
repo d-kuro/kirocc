@@ -62,7 +62,9 @@ func TestE2E_Documents(t *testing.T) {
 		"title":  "資料: note.pdf",
 		"source": map[string]any{"type": "base64", "media_type": "application/pdf", "data": pdfWith("The code word is PELICAN")},
 	}
-	const question = "What is the code word in the PDF? Answer with the word only. If you see no PDF, answer NONE."
+	// GPT 5.6 Luna gets the PDF as plain text. Told to say so when it sees no PDF,
+	// it often does.
+	const question = "What is the code word in the PDF? Answer with the word only."
 	readTool := map[string]any{"name": "Read", "description": "Read a file from disk", "input_schema": map[string]any{
 		"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}, "required": []string{"path"},
 	}}
