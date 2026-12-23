@@ -43,6 +43,15 @@ func (s *Service) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The Anthropic API takes 0 to fill the prompt cache without a reply. Kiro
+	// always replies, and its minimum is above 0.
+	if req.MaxTokens != nil && *req.MaxTokens < 1 {
+		slog.WarnContext(ctx, "invalid max_tokens", "trace_id", short, "max_tokens", *req.MaxTokens)
+		httpx.WriteError(w, http.StatusBadRequest, errTypeInvalidRequest,
+			"max_tokens: must be at least 1. Kiro always generates a reply, so cache pre-warming with 0 is not supported")
+		return
+	}
+
 	// The header carries the Claude Code session ID, used as the Kiro
 	// conversationId. Honour it when present, but it is optional: clients that
 	// hit /v1/messages directly (model probes, non-Claude-Code callers) have no
@@ -161,7 +170,7 @@ func (s *Service) buildOptions(ctx context.Context, req *anthropic.Request, kiro
 		ConversationID: conversationID,
 		Effort:         resolveEffort(ctx, kiroModel, req),
 		Thinking:       resolveThinking(ctx, kiroModel, req, suffixThinking),
-		MaxTokens:      models.ResolveMaxTokens(kiroModel, req.MaxTokens),
+		MaxTokens:      models.ResolveMaxTokens(kiroModel, req.OutputLimit()),
 		ToolSearchCtx:  tsCtx,
 		// models.ResolveKnown is strict by design: an unknown advisor model must
 		// yield model_not_found, never a silent downgrade to a default model.

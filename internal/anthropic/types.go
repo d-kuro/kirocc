@@ -13,7 +13,7 @@ type Request struct {
 	Messages      []Message       `json:"messages"`
 	System        SystemPrompt    `json:"system"`
 	Tools         []Tool          `json:"tools,omitempty"`
-	MaxTokens     int             `json:"max_tokens"`
+	MaxTokens     *int            `json:"max_tokens"`
 	StopSequences []string        `json:"stop_sequences,omitempty"`
 	Stream        bool            `json:"stream"`
 	Thinking      *ThinkingConfig `json:"thinking,omitempty"`
@@ -80,6 +80,14 @@ func (r *Request) Effort() string {
 		return r.OutputConfig.Effort
 	}
 	return ""
+}
+
+// OutputLimit returns max_tokens, or 0 if the request does not set it.
+func (r *Request) OutputLimit() int {
+	if r.MaxTokens == nil {
+		return 0
+	}
+	return *r.MaxTokens
 }
 
 // Message represents a single message in the conversation.

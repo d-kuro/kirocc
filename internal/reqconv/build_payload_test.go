@@ -529,7 +529,7 @@ func TestBuildPayload_Doc09_FullExample(t *testing.T) {
 	// Reproduce the full conversion example from doc 09.
 	req := &anthropic.Request{
 		Model:     "claude-sonnet-4-6",
-		MaxTokens: 8096,
+		MaxTokens: new(8096),
 		Stream:    true,
 		System: anthropic.SystemPrompt{
 			Blocks: []anthropic.SystemBlock{

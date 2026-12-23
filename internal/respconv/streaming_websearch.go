@@ -47,13 +47,3 @@ func WebSearchErrorBlock(toolUseID, errorCode string) map[string]any {
 		},
 	}
 }
-
-// WriteWebSearchResult writes a web_search_tool_result content block.
-func (s *SSEWriter) WriteWebSearchResult(toolUseID string, results []websearch.Result) {
-	s.writeBlock(WebSearchResultBlock(toolUseID, results), nil)
-}
-
-// WriteWebSearchError writes a web_search_tool_result error content block.
-func (s *SSEWriter) WriteWebSearchError(toolUseID, errorCode string) {
-	s.writeBlock(WebSearchErrorBlock(toolUseID, errorCode), nil)
-}

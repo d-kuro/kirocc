@@ -123,8 +123,8 @@ func (o *serverToolOrchestrator) run(ctx context.Context, w http.ResponseWriter,
 func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *streamSession) string {
 	_, short := logging.TraceIDs(ctx)
 
-	maxTokens := localMaxTokens(o.buildOpts.ModelID, o.req.MaxTokens)
-	sw := respconv.NewSSEWriter(ctx, session, o.responseModel, o.contextWindowSize, o.req.StopSequences, maxTokens, 0)
+	limit := o.req.OutputLimit()
+	sw := respconv.NewSSEWriter(ctx, session, o.responseModel, o.contextWindowSize, o.req.StopSequences, localMaxTokens(o.buildOpts.ModelID, limit), 0)
 	sw.OnVisibleOutput = session.Promote
 	sw.SetDrainOnStop(models.IsReasoningModel(o.buildOpts.ModelID))
 	// Loop-invariant: ResetAccumulator preserves the drop set across rounds.
@@ -134,12 +134,12 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 
 	var totals roundTotals
 	// endTurn is set when a round must be the last one (client tool calls were
-	// emitted alongside an intercepted server tool); distinguishes a normal
-	// close from hitting the round cap.
+	// emitted alongside an intercepted server tool, or max_tokens is used up);
+	// distinguishes a normal close from hitting the round cap.
 	var endTurn bool
 
 	for round := range o.maxRounds() {
-		payload, nameMap, err := o.buildPayload(msgs)
+		payload, nameMap, err := o.buildPayload(msgs, limit)
 		if err != nil {
 			slog.WarnContext(ctx, "tool search payload build error", "trace_id", short, "err", err)
 			final := newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, err.Error())
@@ -166,11 +166,10 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			in, out := sw.Usage()
 			credits, hasCredits := sw.Credits()
 			totals.addCompleted(in, out, credits, hasCredits)
-			sw.ResetAccumulator(o.contextWindowSize, o.req.StopSequences, maxTokens, 0)
+			sw.ResetAccumulator(o.contextWindowSize, o.req.StopSequences, localMaxTokens(o.buildOpts.ModelID, limit), 0)
 		}
 
-		var interceptedName string
-		var interceptedInput string
+		var calls []respconv.ToolCall
 		var streamErr, localStop bool
 		var invalidReason string
 		var isException bool
@@ -183,7 +182,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			// After a server-tool frame is observed, keep parsing so subsequent
 			// meteringEvent / contextUsageEvent frames flow into the accumulator.
 			// Upstream errors in the tail must still abort the round.
-			if interceptedName != "" {
+			if len(calls) > 0 {
 				if e.Type == kiroproto.EventException || e.Type == kiroproto.EventInvalidState {
 					isException = e.Type == kiroproto.EventException
 					invalidReason = e.InvalidStateReason
@@ -192,11 +191,11 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 					return true
 				}
 				// Kiro can emit further tool calls after the intercepted one.
-				// A second server-tool call is dropped (the executor can repeat
-				// it next round); client tool calls flow through HandleEvent so
-				// their tool_use blocks are emitted, not lost.
+				// Client tool calls flow through HandleEvent so their tool_use
+				// blocks are emitted, not lost.
 				if e.Type == kiroproto.EventToolUse {
 					if e.ToolStop && o.intercepts(e.ToolName) {
+						calls = append(calls, respconv.ToolCall{ID: e.ToolUseID, Name: e.ToolName, Input: e.ToolInput})
 						return false
 					}
 					if sw.HandleEvent(e) {
@@ -214,8 +213,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 				return true
 			}
 			if e.Type == kiroproto.EventToolUse && e.ToolStop && o.intercepts(e.ToolName) {
-				interceptedName = e.ToolName
-				interceptedInput = e.ToolInput
+				calls = append(calls, respconv.ToolCall{ID: e.ToolUseID, Name: e.ToolName, Input: e.ToolInput})
 				return false
 			}
 			if e.Type == kiroproto.EventException || e.Type == kiroproto.EventInvalidState {
@@ -269,12 +267,12 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			return ""
 		}
 
-		if interceptedName != "" {
+		if len(calls) > 0 {
 			sw.FlushHeldContent()
 		}
 		// A round that stopped early closes the message even after a server-tool
 		// call: running the tool and asking again would hide the stop reason.
-		if interceptedName == "" || sw.StoppedEarly() {
+		if len(calls) == 0 || sw.StoppedEarly() {
 			// streamErr was already handled above; only success/localStop reach here.
 			if !localStop {
 				if err := sw.Finish(); err != nil {
@@ -302,82 +300,9 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			return ""
 		}
 
-		switch interceptedName {
-		case websearch.KiroToolName:
-			// Web search detected — run the search and emit SSE blocks.
-			srvToolUseID := newServerToolUseID()
-			query, parseErr := parseWebSearchInput(interceptedInput)
-			searchInput := map[string]any{"query": query}
-			inputBytes, _ := json.Marshal(searchInput)
-			sw.WriteServerToolUse(srvToolUseID, o.wsCtx.ToolName, string(inputBytes))
-
-			// A malformed input is the executor's mistake, not the client's, so
-			// it comes back as invalid_tool_input rather than failing the
-			// request — the model can then call the tool again correctly.
-			outcome := webSearchOutcome{errorCode: anthropic.WebSearchErrorInvalidToolInput}
-			if parseErr == nil {
-				outcome = o.executeWebSearch(ctx, short, round, query)
-			} else {
-				slog.WarnContext(ctx, "web search input parse error", "trace_id", short, "err", parseErr)
-			}
-			if outcome.errorCode != "" {
-				sw.WriteWebSearchError(srvToolUseID, outcome.errorCode)
-			} else {
-				sw.WriteWebSearchResult(srvToolUseID, outcome.results)
-			}
-			if sw.WriteErr() != nil || session.Err() != nil {
-				return ""
-			}
-
-			msgs = o.appendWebSearchMessages(msgs, srvToolUseID, searchInput, outcome, sw.ReasoningBlocks())
-		case advisor.KiroToolName:
-			// Advisor detected — run the subcall and emit SSE blocks.
-			srvToolUseID := newServerToolUseID()
-			sw.WriteServerToolUse(srvToolUseID, o.advCtx.ToolName, "{}")
-
-			outcome := o.consultAdvisor(ctx, short, round, msgs)
-			// Advisor tokens are reported separately in usage.iterations[],
-			// but its credits are real spend and fold into the round totals.
-			totals.addCompleted(0, 0, outcome.credits, outcome.hasCredits)
-			if outcome.errorCode != "" {
-				sw.WriteAdvisorError(srvToolUseID, outcome.errorCode)
-			} else {
-				sw.WriteAdvisorResult(srvToolUseID, outcome.text, outcome.stopReason)
-				sw.AddAdvisorIteration(o.advCtx.ResponseModel, outcome.inputTokens, outcome.outputTokens)
-			}
-			if sw.WriteErr() != nil || session.Err() != nil {
-				return ""
-			}
-
-			msgs = o.appendAdvisorMessages(msgs, srvToolUseID, outcome, sw.ReasoningBlocks())
-		default:
-			// ToolSearch detected — execute search and emit SSE blocks.
-			query, maxResults, parseErr := parseToolSearchInput(interceptedInput)
-			if parseErr != nil {
-				slog.WarnContext(ctx, "tool search input parse error", "trace_id", short, "err", parseErr)
-				final := newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, parseErr.Error())
-				_ = session.WriteFinalError(final, func() error {
-					return sw.WriteError(errTypeInvalidRequest, parseErr.Error())
-				})
-				return ""
-			}
-			srvToolUseID := newServerToolUseID()
-			searchInput := buildSearchInput(query, maxResults)
-
-			inputBytes, _ := json.Marshal(searchInput)
-			sw.WriteServerToolUse(srvToolUseID, o.tsCtx.SearchToolName, string(inputBytes))
-
-			results, searchErr := o.executeSearch(ctx, short, round, query, maxResults)
-			if searchErr != nil {
-				sw.WriteToolSearchError(srvToolUseID, toolsearch.ErrorCode(searchErr))
-			} else {
-				sw.WriteToolSearchResult(srvToolUseID, results)
-			}
-			if sw.WriteErr() != nil || session.Err() != nil {
-				return ""
-			}
-
-			msgs = o.appendSearchMessages(msgs, srvToolUseID, searchInput, results, searchErr, nameMap, sw.ReasoningBlocks())
+		msgs = o.answerServerTools(ctx, short, round, calls, msgs, nameMap, sw.ReasoningBlocks(), &totals, sw)
+		if sw.WriteErr() != nil || session.Err() != nil {
+			return ""
 		}
 
 		if sw.HasToolUse() {
@@ -385,6 +310,14 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			// were emitted above and only the client can answer them. Close the
 			// message — the server tool's result is already in the stream and
 			// returns via history on the next turn.
+			endTurn = true
+			break
+		}
+
+		var ok bool
+		_, out := sw.Usage()
+		if limit, ok = o.outputLeft(totals.outputTokens + out); !ok {
+			sw.StopAtMaxTokens()
 			endTurn = true
 			break
 		}
@@ -412,12 +345,11 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.ResponseWriter) string {
 	_, short := logging.TraceIDs(ctx)
 
-	maxTokens := localMaxTokens(o.buildOpts.ModelID, o.req.MaxTokens)
+	limit := o.req.OutputLimit()
 	msgs := slices.Clone(o.req.Messages)
 
-	var orderedBlocks []any
+	var out contentCollector
 	var totals roundTotals
-	var iterations []respconv.AdvisorIteration
 	// finalResp is the last round's response; its content and usage are replaced
 	// by the totals of all rounds before it is written.
 	var finalResp map[string]any
@@ -426,7 +358,7 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 	dropNames := o.dropToolNames()
 
 	for round := range o.maxRounds() {
-		payload, nameMap, err := o.buildPayload(msgs)
+		payload, nameMap, err := o.buildPayload(msgs, limit)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, errTypeInvalidRequest, err.Error())
 			return ""
@@ -440,13 +372,12 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 			return ""
 		}
 
-		acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, o.req.StopSequences, maxTokens, 0)
+		acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, o.req.StopSequences, localMaxTokens(o.buildOpts.ModelID, limit), 0)
 		acc.SetDropToolNames(dropNames...)
 		acc.SetToolNameMap(nameMap.ReverseMap())
 
 		var hasError bool
-		var interceptedName string
-		var interceptedInput string
+		var calls []respconv.ToolCall
 		err = kiroproto.ParseStream(ctx, apiResp.Body, func(e kiroproto.Event) bool {
 			d := acc.ProcessEvent(e)
 			if d.IsError {
@@ -456,9 +387,8 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 			// Detect the filtered server-tool tool_use via EventDelta; client
 			// tool calls are recorded by the accumulator as usual and surface
 			// through acc.HasToolUse().
-			if d.ToolStop && interceptedName == "" && o.intercepts(d.ToolName) {
-				interceptedName = d.ToolName
-				interceptedInput = d.ToolInput
+			if d.ToolStop && o.intercepts(d.ToolName) {
+				calls = append(calls, respconv.ToolCall{ID: d.ToolUseID, Name: d.ToolName, Input: d.ToolInput})
 			}
 			return false
 		})
@@ -479,10 +409,10 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 		// Extract content blocks (intercepted server tools won't appear here
 		// since they're filtered).
 		content, _ := resp["content"].([]any)
-		orderedBlocks = append(orderedBlocks, content...)
+		out.blocks = append(out.blocks, content...)
 
 		// See handleStreaming: a round that stopped early closes the message.
-		if interceptedName == "" || acc.StoppedEarly() {
+		if len(calls) == 0 || acc.StoppedEarly() {
 			// Detect empty visible end_turn (thinking-only response) and signal
 			// retry. A retry restarts the request, so a later round keeps the
 			// server-tool results it already has.
@@ -497,77 +427,19 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 			break
 		}
 
-		switch interceptedName {
-		case websearch.KiroToolName:
-			// Web search detected — run the search and append blocks.
-			srvToolUseID := newServerToolUseID()
-			query, parseErr := parseWebSearchInput(interceptedInput)
-			searchInput := map[string]any{"query": query}
-
-			outcome := webSearchOutcome{errorCode: anthropic.WebSearchErrorInvalidToolInput}
-			if parseErr == nil {
-				outcome = o.executeWebSearch(ctx, short, round, query)
-			} else {
-				slog.WarnContext(ctx, "web search input parse error", "trace_id", short, "err", parseErr)
-			}
-
-			orderedBlocks = append(orderedBlocks, respconv.ServerToolUseBlock(srvToolUseID, o.wsCtx.ToolName, searchInput))
-			if outcome.errorCode != "" {
-				orderedBlocks = append(orderedBlocks, respconv.WebSearchErrorBlock(srvToolUseID, outcome.errorCode))
-			} else {
-				orderedBlocks = append(orderedBlocks, respconv.WebSearchResultBlock(srvToolUseID, outcome.results))
-			}
-
-			msgs = o.appendWebSearchMessages(msgs, srvToolUseID, searchInput, outcome, acc.ReasoningBlocks())
-		case advisor.KiroToolName:
-			// Advisor detected — run the subcall and append blocks.
-			srvToolUseID := newServerToolUseID()
-			outcome := o.consultAdvisor(ctx, short, round, msgs)
-			// Advisor tokens are reported separately in usage.iterations[],
-			// but its credits are real spend and fold into the round totals.
-			totals.addCompleted(0, 0, outcome.credits, outcome.hasCredits)
-
-			orderedBlocks = append(orderedBlocks, respconv.ServerToolUseBlock(srvToolUseID, o.advCtx.ToolName, nil))
-			if outcome.errorCode != "" {
-				orderedBlocks = append(orderedBlocks, respconv.AdvisorErrorBlock(srvToolUseID, outcome.errorCode))
-			} else {
-				orderedBlocks = append(orderedBlocks, respconv.AdvisorResultBlock(srvToolUseID, outcome.text, outcome.stopReason))
-				iterations = append(iterations, respconv.AdvisorIteration{
-					Model:        o.advCtx.ResponseModel,
-					InputTokens:  outcome.inputTokens,
-					OutputTokens: outcome.outputTokens,
-				})
-			}
-
-			msgs = o.appendAdvisorMessages(msgs, srvToolUseID, outcome, acc.ReasoningBlocks())
-		default:
-			// Execute search.
-			query, maxResults, parseErr := parseToolSearchInput(interceptedInput)
-			if parseErr != nil {
-				slog.WarnContext(ctx, "tool search input parse error", "trace_id", short, "err", parseErr)
-				httpx.WriteError(w, http.StatusBadRequest, errTypeInvalidRequest, parseErr.Error())
-				return ""
-			}
-
-			srvToolUseID := newServerToolUseID()
-			results, searchErr := o.executeSearch(ctx, short, round, query, maxResults)
-
-			// Add server_tool_use + tool_search_tool_result blocks.
-			searchInput := buildSearchInput(query, maxResults)
-			orderedBlocks = append(orderedBlocks, respconv.ServerToolUseBlock(srvToolUseID, o.tsCtx.SearchToolName, searchInput))
-			if searchErr != nil {
-				orderedBlocks = append(orderedBlocks, respconv.ToolSearchErrorBlock(srvToolUseID, toolsearch.ErrorCode(searchErr)))
-			} else {
-				orderedBlocks = append(orderedBlocks, respconv.ToolSearchResultBlock(srvToolUseID, results))
-			}
-
-			msgs = o.appendSearchMessages(msgs, srvToolUseID, searchInput, results, searchErr, nameMap, acc.ReasoningBlocks())
-		}
+		msgs = o.answerServerTools(ctx, short, round, calls, msgs, nameMap, acc.ReasoningBlocks(), &totals, &out)
 
 		if acc.HasToolUse() {
 			// Client tool calls were recorded in this round's content and only
 			// the client can answer them; close the message. The server tool's
 			// result returns via history on the next turn.
+			normalExit = true
+			break
+		}
+
+		var ok bool
+		if limit, ok = o.outputLeft(totals.outputTokens); !ok {
+			finalResp["stop_reason"] = anthropic.StopReasonMaxTokens
 			normalExit = true
 			break
 		}
@@ -585,10 +457,10 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 		"cache_read_input_tokens":     0,
 		"cache_creation_input_tokens": 0,
 	}
-	if iters := respconv.IterationMaps(iterations); iters != nil {
+	if iters := respconv.IterationMaps(out.iterations); iters != nil {
 		usage["iterations"] = iters
 	}
-	finalResp["content"] = orderedBlocks
+	finalResp["content"] = out.blocks
 	finalResp["usage"] = usage
 
 	w.Header().Set("Content-Type", "application/json")
@@ -599,6 +471,80 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 
 	logResponseStats(ctx, short, totals.inputTokens, totals.outputTokens, false, 0, o.contextWindowSize, totals.credits, totals.hasCredits)
 	return ""
+}
+
+// outputLeft returns the output limit of the next round: what used output tokens
+// leave of the client's max_tokens, or 0 without a limit. ok is false when nothing
+// is left.
+func (o *serverToolOrchestrator) outputLeft(used int) (limit int, ok bool) {
+	limit = o.req.OutputLimit()
+	if limit == 0 {
+		return 0, true
+	}
+	return limit - used, used < limit
+}
+
+// serverToolOutput receives what the client sees of the server tools: each call
+// before the tool runs and its result after.
+type serverToolOutput interface {
+	WriteServerToolUse(id, name string, input map[string]any)
+	WriteServerToolResult(block map[string]any)
+	AddAdvisorIteration(iteration respconv.AdvisorIteration)
+}
+
+// contentCollector is the serverToolOutput of a non-streaming response.
+type contentCollector struct {
+	blocks     []any
+	iterations []respconv.AdvisorIteration
+}
+
+func (c *contentCollector) WriteServerToolUse(id, name string, input map[string]any) {
+	c.blocks = append(c.blocks, respconv.ServerToolUseBlock(id, name, input))
+}
+
+func (c *contentCollector) WriteServerToolResult(block map[string]any) {
+	c.blocks = append(c.blocks, block)
+}
+
+func (c *contentCollector) AddAdvisorIteration(iteration respconv.AdvisorIteration) {
+	c.iterations = append(c.iterations, iteration)
+}
+
+// serverToolAnswer is what the executor sees of one answered call in the next
+// round.
+type serverToolAnswer struct {
+	input   map[string]any
+	text    string
+	isError bool
+}
+
+// answerServerTools runs the server tool calls of one round in order and returns
+// the conversation with the round appended: an assistant message with the calls
+// and a user message with their results. reasoning carries the round's thinking or
+// redacted_thinking blocks, so the executor continues its own reasoning.
+func (o *serverToolOrchestrator) answerServerTools(ctx context.Context, short string, round int, calls []respconv.ToolCall, msgs []anthropic.Message, nameMap *reqconv.ToolNameMap, reasoning []anthropic.ContentBlock, totals *roundTotals, out serverToolOutput) []anthropic.Message {
+	uses := slices.Clone(reasoning)
+	var results []anthropic.ContentBlock
+	for _, call := range respconv.DeduplicateToolCalls(calls) {
+		id := newServerToolUseID()
+		var answer serverToolAnswer
+		switch call.Name {
+		case websearch.KiroToolName:
+			answer = o.answerWebSearch(ctx, short, round, id, call.Input, out)
+		case advisor.KiroToolName:
+			answer = o.answerAdvisor(ctx, short, round, id, msgs, totals, out)
+		default:
+			answer = o.answerToolSearch(ctx, short, round, id, call.Input, nameMap, out)
+		}
+		uses = append(uses, anthropic.ContentBlock{Type: anthropic.BlockTypeServerToolUse, ID: id, Name: call.Name, Input: answer.input})
+		results = append(results, anthropic.ContentBlock{
+			Type: anthropic.BlockTypeToolResult, ToolUseID: id, Content: anthropic.MessageContent{Text: answer.text}, IsError: answer.isError,
+		})
+	}
+	return append(msgs,
+		anthropic.Message{Role: "assistant", Content: anthropic.MessageContent{Blocks: uses}},
+		anthropic.Message{Role: "user", Content: anthropic.MessageContent{Blocks: results}},
+	)
 }
 
 // webSearchOutcome is the result of one web search. Exactly one of errorCode
@@ -637,30 +583,40 @@ func (o *serverToolOrchestrator) executeWebSearch(ctx context.Context, short str
 	return webSearchOutcome{results: results}
 }
 
-// appendWebSearchMessages appends the server_tool_use + tool_result messages to
-// the conversation.
-func (o *serverToolOrchestrator) appendWebSearchMessages(msgs []anthropic.Message, srvToolUseID string, searchInput map[string]any, outcome webSearchOutcome, reasoning []anthropic.ContentBlock) []anthropic.Message {
-	isError := outcome.errorCode != ""
-	// The text fed back to the executor for the next round. On success it
-	// carries each result's snippet (websearch.LiveResultText) — the excerpt is
-	// why results are looped back at all; a title-and-URL list would make the
-	// model answer blind. A round replayed from client history renders title and
-	// URL only (reqconv.ServerToolResultText), so the two paths differ on success.
-	// Errors reuse the shared renderer so live and replayed failures read
-	// identically.
-	var resultText string
-	if isError {
-		resultText = reqconv.ServerToolResultText(anthropic.ContentBlock{
+// answerWebSearch runs the search of one call.
+func (o *serverToolOrchestrator) answerWebSearch(ctx context.Context, short string, round int, id, rawInput string, out serverToolOutput) serverToolAnswer {
+	query, parseErr := parseWebSearchInput(rawInput)
+	input := map[string]any{"query": query}
+	out.WriteServerToolUse(id, o.wsCtx.ToolName, input)
+
+	// A malformed input is the executor's mistake, not the client's, so it comes
+	// back as invalid_tool_input rather than failing the request — the model can
+	// then call the tool again correctly.
+	outcome := webSearchOutcome{errorCode: anthropic.WebSearchErrorInvalidToolInput}
+	if parseErr == nil {
+		outcome = o.executeWebSearch(ctx, short, round, query)
+	} else {
+		slog.WarnContext(ctx, "web search input parse error", "trace_id", short, "err", parseErr)
+	}
+
+	if outcome.errorCode != "" {
+		out.WriteServerToolResult(respconv.WebSearchErrorBlock(id, outcome.errorCode))
+		// Errors reuse the shared renderer so live and replayed failures read
+		// identically.
+		return serverToolAnswer{input: input, isError: true, text: reqconv.ServerToolResultText(anthropic.ContentBlock{
 			Type: anthropic.BlockTypeWebSearchToolResult,
 			Content: anthropic.MessageContent{Blocks: []anthropic.ContentBlock{{
 				Type:      anthropic.BlockTypeWebSearchResultError,
 				ErrorCode: outcome.errorCode,
 			}}},
-		})
-	} else {
-		resultText = websearch.LiveResultText(outcome.results)
+		})}
 	}
-	return appendServerToolRound(msgs, srvToolUseID, websearch.KiroToolName, searchInput, resultText, isError, reasoning)
+	out.WriteServerToolResult(respconv.WebSearchResultBlock(id, outcome.results))
+	// The text carries each result's snippet — the excerpt is why results are
+	// looped back at all; a title-and-URL list would make the model answer blind.
+	// A round replayed from client history renders title and URL only
+	// (reqconv.ServerToolResultText), so the two paths differ on success.
+	return serverToolAnswer{input: input, text: websearch.LiveResultText(outcome.results)}
 }
 
 // parseWebSearchInput extracts the query from the web search tool input JSON.
@@ -677,96 +633,68 @@ func parseWebSearchInput(input string) (string, error) {
 	return parsed.Query, nil
 }
 
-// executeSearch runs the tool search, promotes results, and logs.
-func (o *serverToolOrchestrator) executeSearch(ctx context.Context, short string, round int, query string, maxResults int) ([]string, error) {
-	results, err := toolsearch.Search(query, o.tsCtx.DeferredTools, o.tsCtx.SearchType, maxResults)
-	if err == nil {
-		o.tsCtx.PromoteTools(results)
-	}
-	slog.InfoContext(ctx, "tool search executed",
-		"trace_id", short, "round", round+1, "query", query, "results", results,
-	)
-	return results, err
-}
-
-// appendSearchMessages appends the server_tool_use + tool_result messages to the conversation.
-// The result text is rendered by reqconv.ServerToolResultText, the same function
-// that renders this round when it is replayed from client-supplied history, so
-// the executor sees identical text either way. Tool names are shortened via
-// nameMap so Kiro sees names matching the tool schema.
-func (o *serverToolOrchestrator) appendSearchMessages(msgs []anthropic.Message, srvToolUseID string, searchInput map[string]any, results []string, searchErr error, nameMap *reqconv.ToolNameMap, reasoning []anthropic.ContentBlock) []anthropic.Message {
-	var inner anthropic.ContentBlock
-	isError := searchErr != nil
-	if isError {
-		inner = anthropic.ContentBlock{
-			Type:      anthropic.BlockTypeToolSearchResultError,
-			ErrorCode: toolsearch.ErrorCode(searchErr),
-		}
-	} else {
-		refs := make([]anthropic.ContentBlock, 0, len(results))
-		for _, name := range results {
-			refs = append(refs, anthropic.ContentBlock{
-				Type:     anthropic.BlockTypeToolReference,
-				ToolName: nameMap.Shorten(name),
-			})
-		}
-		inner = anthropic.ContentBlock{
-			Type:           anthropic.BlockTypeToolSearchSearchResult,
-			ToolReferences: refs,
-		}
-	}
-	resultText := reqconv.ServerToolResultText(anthropic.ContentBlock{
-		Type:    anthropic.BlockTypeToolSearchToolResult,
-		Content: anthropic.MessageContent{Blocks: []anthropic.ContentBlock{inner}},
-	})
-	return appendServerToolRound(msgs, srvToolUseID, toolsearch.KiroToolSearchName, searchInput, resultText, isError, reasoning)
-}
-
-// appendServerToolRound records one intercepted server-tool round in the
-// working conversation so the next executor round sees the call answered:
-// assistant(server_tool_use) then user(tool_result). reasoning carries the
-// round's thinking or redacted_thinking blocks, so the executor continues its
-// own reasoning in the next round.
-func appendServerToolRound(msgs []anthropic.Message, srvToolUseID, toolName string, input map[string]any, resultText string, isError bool, reasoning []anthropic.ContentBlock) []anthropic.Message {
-	assistantBlocks := append(slices.Clone(reasoning), anthropic.ContentBlock{Type: anthropic.BlockTypeServerToolUse, ID: srvToolUseID, Name: toolName, Input: input})
-	return append(msgs,
-		anthropic.Message{
-			Role:    "assistant",
-			Content: anthropic.MessageContent{Blocks: assistantBlocks},
-		},
-		anthropic.Message{
-			Role: "user",
-			Content: anthropic.MessageContent{Blocks: []anthropic.ContentBlock{
-				{Type: anthropic.BlockTypeToolResult, ToolUseID: srvToolUseID, Content: anthropic.MessageContent{Text: resultText}, IsError: isError},
-			}},
-		},
-	)
-}
-
-// buildSearchInput constructs the input map for a ToolSearch tool_use.
-func buildSearchInput(query string, maxResults int) map[string]any {
+// answerToolSearch runs the tool search of one call and promotes the tools it
+// finds. The result text is rendered by reqconv.ServerToolResultText, the same
+// function that renders this round when it is replayed from client-supplied
+// history, so the executor sees identical text either way. Tool names are
+// shortened via nameMap so Kiro sees names matching the tool schema.
+func (o *serverToolOrchestrator) answerToolSearch(ctx context.Context, short string, round int, id, rawInput string, nameMap *reqconv.ToolNameMap, out serverToolOutput) serverToolAnswer {
+	query, maxResults, err := parseToolSearchInput(rawInput)
 	input := map[string]any{"query": query}
 	if maxResults > 0 {
 		input["max_results"] = maxResults
 	}
-	return input
+	out.WriteServerToolUse(id, o.tsCtx.SearchToolName, input)
+
+	var results []string
+	if err == nil {
+		results, err = toolsearch.Search(query, o.tsCtx.DeferredTools, o.tsCtx.SearchType, maxResults)
+	}
+	slog.InfoContext(ctx, "tool search executed",
+		"trace_id", short, "round", round+1, "query", query, "results", results, "err", err,
+	)
+
+	var inner anthropic.ContentBlock
+	if err != nil {
+		code := toolsearch.ErrorCode(err)
+		out.WriteServerToolResult(respconv.ToolSearchErrorBlock(id, code))
+		inner = anthropic.ContentBlock{Type: anthropic.BlockTypeToolSearchResultError, ErrorCode: code}
+	} else {
+		o.tsCtx.PromoteTools(results)
+		out.WriteServerToolResult(respconv.ToolSearchResultBlock(id, results))
+		inner = anthropic.ContentBlock{Type: anthropic.BlockTypeToolSearchSearchResult}
+		for _, name := range results {
+			inner.ToolReferences = append(inner.ToolReferences, anthropic.ContentBlock{
+				Type:     anthropic.BlockTypeToolReference,
+				ToolName: nameMap.Shorten(name),
+			})
+		}
+	}
+	return serverToolAnswer{input: input, isError: err != nil, text: reqconv.ServerToolResultText(anthropic.ContentBlock{
+		Type:    anthropic.BlockTypeToolSearchToolResult,
+		Content: anthropic.MessageContent{Blocks: []anthropic.ContentBlock{inner}},
+	})}
 }
 
-func (o *serverToolOrchestrator) buildPayload(msgs []anthropic.Message) (*kiroproto.Payload, *reqconv.ToolNameMap, error) {
+// buildPayload builds the payload of the next round. limit is its output limit,
+// or 0.
+func (o *serverToolOrchestrator) buildPayload(msgs []anthropic.Message, limit int) (*kiroproto.Payload, *reqconv.ToolNameMap, error) {
 	tmpReq := *o.req
 	tmpReq.Messages = msgs
-	return reqconv.BuildPayload(&tmpReq, o.buildOpts)
+	opts := o.buildOpts
+	opts.MaxTokens = models.ResolveMaxTokens(opts.ModelID, limit)
+	return reqconv.BuildPayload(&tmpReq, opts)
 }
 
 // parseToolSearchInput extracts query and max_results from the ToolSearch tool input JSON.
-// Returns an error if the input is not valid JSON.
+// Input the model got wrong is an ErrInvalidPattern.
 func parseToolSearchInput(input string) (query string, maxResults int, err error) {
 	var parsed struct {
 		Query      string  `json:"query"`
 		MaxResults float64 `json:"max_results"`
 	}
 	if uerr := json.Unmarshal([]byte(input), &parsed); uerr != nil {
-		return "", 0, fmt.Errorf("parse tool_search input: %w", uerr)
+		return "", 0, fmt.Errorf("parse tool_search input: %w: %v", toolsearch.ErrInvalidPattern, uerr)
 	}
 	return parsed.Query, int(parsed.MaxResults), nil
 }

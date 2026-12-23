@@ -1,6 +1,8 @@
 package respconv
 
 import (
+	"encoding/json/v2"
+
 	"github.com/d-kuro/kirocc/internal/anthropic"
 	"github.com/d-kuro/kirocc/internal/toolsearch"
 )
@@ -47,24 +49,20 @@ func ToolSearchErrorBlock(toolUseID, errorCode string) map[string]any {
 }
 
 // WriteServerToolUse writes a server_tool_use content block start + input delta + stop.
-func (s *SSEWriter) WriteServerToolUse(id, name, input string) {
+func (s *SSEWriter) WriteServerToolUse(id, name string, input map[string]any) {
 	s.ensureStarted()
 	s.fireVisibleOutput()
+	partialJSON, _ := json.Marshal(input)
 	s.writeBlock(
 		ServerToolUseBlock(id, name, nil),
 		map[string]any{
 			"type":         "input_json_delta",
-			"partial_json": input,
+			"partial_json": string(partialJSON),
 		},
 	)
 }
 
-// WriteToolSearchResult writes a tool_search_tool_result content block.
-func (s *SSEWriter) WriteToolSearchResult(toolUseID string, toolRefs []string) {
-	s.writeBlock(ToolSearchResultBlock(toolUseID, toolRefs), nil)
-}
-
-// WriteToolSearchError writes a tool_search_tool_result error content block.
-func (s *SSEWriter) WriteToolSearchError(toolUseID string, errorCode string) {
-	s.writeBlock(ToolSearchErrorBlock(toolUseID, errorCode), nil)
+// WriteServerToolResult writes the result block of a server tool.
+func (s *SSEWriter) WriteServerToolResult(block map[string]any) {
+	s.writeBlock(block, nil)
 }

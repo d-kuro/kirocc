@@ -1,12 +1,8 @@
 package messages
 
 import (
-	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/d-kuro/kirocc/internal/anthropic"
-	"github.com/d-kuro/kirocc/internal/reqconv"
 )
 
 func TestParseToolSearchInput(t *testing.T) {
@@ -66,23 +62,5 @@ func TestParseToolSearchInput(t *testing.T) {
 				t.Errorf("maxResults: got %d, want %d", maxResults, tt.wantMax)
 			}
 		})
-	}
-}
-
-// The next round sees the reasoning of the round it continues, ahead of the
-// server tool call.
-func TestAppendSearchMessages_ReasoningReplay(t *testing.T) {
-	o := &serverToolOrchestrator{}
-	reasoning := []anthropic.ContentBlock{
-		{Type: anthropic.BlockTypeThinking, Thinking: "plan", Signature: "sig"},
-		{Type: anthropic.BlockTypeRedactedThinking, Data: "blob"},
-	}
-	msgs := o.appendSearchMessages(nil, "srvtoolu_x", map[string]any{"query": "q"}, []string{"tool_a"}, nil, reqconv.NewToolNameMap(), reasoning)
-	if len(msgs) != 2 || msgs[0].Role != "assistant" {
-		t.Fatalf("msgs = %+v, want an assistant message and its result", msgs)
-	}
-	blocks := msgs[0].Content.Blocks
-	if len(blocks) != 3 || !reflect.DeepEqual(blocks[:2], reasoning) || blocks[2].Type != anthropic.BlockTypeServerToolUse {
-		t.Errorf("assistant blocks = %+v, want the reasoning followed by server_tool_use", blocks)
 	}
 }

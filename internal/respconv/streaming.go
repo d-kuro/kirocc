@@ -91,6 +91,12 @@ func (s *SSEWriter) LocalStop() bool {
 	return s.acc.LocalStop
 }
 
+// StopAtMaxTokens makes Finish report max_tokens. Call it when the finished
+// rounds used up the limit and no further round can run.
+func (s *SSEWriter) StopAtMaxTokens() {
+	s.acc.StopReason = anthropic.StopReasonMaxTokens
+}
+
 // WriteErr returns the first downstream write, promotion, or flush error.
 func (s *SSEWriter) WriteErr() error {
 	return s.writeErr

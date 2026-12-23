@@ -20,9 +20,17 @@ import (
 
 func newRealServer(t *testing.T) string {
 	t.Helper()
+	return newRealServerWith(t, newRealClient())
+}
+
+func newRealClient() kiroclient.Client {
+	return kiroclient.NewHTTPClient(kiroclient.WithTokenCounter(tokencount.CountPayload))
+}
+
+func newRealServerWith(t *testing.T, client kiroclient.Client, opts ...server.ServerOption) string {
+	t.Helper()
 	authMgr := auth.NewAuthManager(config.DefaultDBPath())
-	client := kiroclient.NewHTTPClient(kiroclient.WithTokenCounter(tokencount.CountPayload))
-	srv := server.New(authMgr, "", client)
+	srv := server.New(authMgr, "", client, opts...)
 	ts := testutil.NewTCP4TestServer(t, srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts.URL
