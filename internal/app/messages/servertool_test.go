@@ -38,6 +38,12 @@ func TestParseToolSearchInput(t *testing.T) {
 			wantErr:     true,
 			errContains: "parse",
 		},
+		{
+			name:        "no query",
+			input:       `{}`,
+			wantErr:     true,
+			errContains: "parse",
+		},
 	}
 
 	for _, tt := range tests {

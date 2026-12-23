@@ -431,7 +431,7 @@ The Kiro backend does not support Anthropic's [Tool Search Tool](https://platfor
 3. Proxy injects a `ToolSearch` tool definition that Kiro can understand
 4. When the model calls `ToolSearch`, the proxy intercepts the tool_use:
    - Executes regex or BM25 search against deferred tools
-   - Emits `server_tool_use` + `tool_search_tool_result` SSE events to the client, one pair for each call if the model makes several in one turn
+   - Emits `server_tool_use` + `tool_search_tool_result` SSE events to the client, one pair for each distinct call if the model makes several in one turn
    - Promotes discovered tools to active and rebuilds the Kiro request
    - Calls Kiro again with the updated tool list (up to 3 rounds)
 5. When the model calls a regular tool or produces text, the response is forwarded to the client
@@ -451,7 +451,7 @@ kirocc runs the search itself, structured like Tool Search above:
 2. Proxy filters it out of the tools Kiro sees and injects a `web_search` tool with a real `query` parameter — a server-side definition carries no `input_schema`, so passing it through leaves the model calling the tool with an empty input and the query never arrives
 3. When the model calls `web_search`, the proxy intercepts the tool_use:
    - Runs the query against the configured provider, applying the definition's domain filters to the results as well as passing them to providers that support them
-   - Emits `server_tool_use` + `web_search_tool_result` SSE events to the client, one pair for each call if the model makes several in one turn
+   - Emits `server_tool_use` + `web_search_tool_result` SSE events to the client, one pair for each distinct call if the model makes several in one turn
    - Feeds the results back as a tool result and calls Kiro again so the model can answer from them
 4. Failures come back as `web_search_tool_result_error` (`too_many_requests`, `query_too_long`, `invalid_tool_input`, `max_uses_exceeded`, `unavailable`) rather than failing the request
 

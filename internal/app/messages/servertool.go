@@ -598,5 +598,8 @@ func parseToolSearchInput(input string) (query string, maxResults int, err error
 	if uerr := json.Unmarshal([]byte(input), &parsed); uerr != nil {
 		return "", 0, fmt.Errorf("parse tool_search input: %w: %v", toolsearch.ErrInvalidPattern, uerr)
 	}
+	if parsed.Query == "" {
+		return "", 0, fmt.Errorf("parse tool_search input: empty query: %w", toolsearch.ErrInvalidPattern)
+	}
 	return parsed.Query, int(parsed.MaxResults), nil
 }

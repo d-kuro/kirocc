@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"math"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
@@ -125,6 +126,7 @@ func (a *responseAccumulator) processToolUseEvent(e kiroproto.Event, d *EventDel
 	// A server tool call leaves the delta empty: the client must not see it as a
 	// tool_use.
 	if slices.Contains(a.serverToolNames, e.ToolName) {
+		a.outputRuneCount += utf8.RuneCountInString(e.ToolInput)
 		a.ServerToolCalls = append(a.ServerToolCalls, ToolCall{ID: e.ToolUseID, Name: e.ToolName, Input: e.ToolInput})
 		return
 	}

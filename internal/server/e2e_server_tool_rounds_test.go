@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
@@ -75,6 +77,48 @@ func TestE2E_ServerTools_SeveralCallsInOneRound(t *testing.T) {
 	}
 }
 
+// The client answers its own call on the next turn. That call must still precede
+// its result after the server tool rounds are unpacked.
+func TestE2E_ServerTools_ClientToolCallInTheSameRound(t *testing.T) {
+	const tools = `"tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"Read","input_schema":{"type":"object"}}]`
+	client := &multiResponseClient{responses: [][]any{
+		slices.Concat(
+			toolUseEvent("call-1", "web_search", `{"query":"Oslo"}`),
+			toolUseEvent("read-1", "Read", `{}`),
+			toolUseEvent("call-2", "web_search", `{"query":"Bergen"}`),
+		),
+		textEvents("done"),
+	}}
+	srv := newE2EServerWithWebSearch(t, client, &stubSearch{})
+	defer srv.Close()
+
+	resp := postMessages(t, srv.URL, `{"model":"claude-sonnet-5","messages":[{"role":"user","content":"hi"}],`+tools+`}`)
+	defer func() { _ = resp.Body.Close() }()
+	requireStatus(t, resp, 200)
+	var reply struct {
+		Content jsontext.Value `json:"content"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &reply); err != nil {
+		t.Fatal(err)
+	}
+
+	next := postMessages(t, srv.URL, fmt.Sprintf(`{"model":"claude-sonnet-5","messages":[{"role":"user","content":"hi"},
+		{"role":"assistant","content":%s},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"read-1","content":"file text"}]}],%s}`, reply.Content, tools))
+	defer func() { _ = next.Body.Close() }()
+	requireStatus(t, next, 200)
+
+	state := client.payloads[1].ConversationState
+	results := state.CurrentMessage.UserInputMessage.UserInputMessageContext.ToolResults
+	if !slices.ContainsFunc(results, func(r kiroproto.ToolResult) bool { return r.ToolUseID == "read-1" }) {
+		t.Errorf("tool results = %+v, want the result of read-1", results)
+	}
+	uses := state.History[len(state.History)-1].AssistantResponseMessage.ToolUses
+	if !slices.ContainsFunc(uses, func(u kiroproto.HistoryToolUse) bool { return u.ToolUseID == "read-1" }) {
+		t.Errorf("last assistant tool uses = %+v, want read-1", uses)
+	}
+}
+
 // The advisor takes no input, so calls that differ in it are one consultation.
 func TestE2E_Advisor_RepeatedCallInOneRound(t *testing.T) {
 	client := &multiResponseClient{responses: [][]any{
@@ -115,8 +159,10 @@ func TestE2E_ServerTools_MaxTokensAcrossRounds(t *testing.T) {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", tt.name, stream), func(t *testing.T) {
 				provider := &stubSearch{results: []websearch.Result{{Title: "Hit", URL: "https://example.com/hit"}}}
+				// The search input is output of the model too.
+				firstText := strings.Repeat("b", tt.firstRound*4-len(`{"query":"q"}`))
 				client := &multiResponseClient{responses: [][]any{
-					append(textEvents(strings.Repeat("b", tt.firstRound*4)), webSearchCallEvents("q")...),
+					append(textEvents(firstText), webSearchCallEvents("q")...),
 					textEvents(answer),
 				}}
 				srv := newE2EServerWithWebSearch(t, client, provider)
