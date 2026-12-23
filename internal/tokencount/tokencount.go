@@ -128,33 +128,26 @@ func stripBase64(p *kiroproto.Payload) (*kiroproto.Payload, int) {
 	clone := *p
 	tokens := 0
 
-	stripImages := func(images []kiroproto.Image) []kiroproto.Image {
-		images = slices.Clone(images)
-		for i := range images {
-			tokens += estimateImageTokens(images[i].Source.Bytes)
-			images[i].Source.Bytes = ""
+	stripMedia := func(msg *kiroproto.UserInputMessage) {
+		msg.Images = slices.Clone(msg.Images)
+		for i := range msg.Images {
+			tokens += estimateImageTokens(msg.Images[i].Source.Bytes)
+			msg.Images[i].Source.Bytes = ""
 		}
-		return images
-	}
-	stripDocuments := func(documents []kiroproto.Document) []kiroproto.Document {
-		documents = slices.Clone(documents)
-		for i := range documents {
-			tokens += estimatePDFTokens(documents[i].Source.Bytes)
-			documents[i].Source.Bytes = ""
+		msg.Documents = slices.Clone(msg.Documents)
+		for i := range msg.Documents {
+			tokens += estimatePDFTokens(msg.Documents[i].Source.Bytes)
+			msg.Documents[i].Source.Bytes = ""
 		}
-		return documents
 	}
 
-	cur := &clone.ConversationState.CurrentMessage.UserInputMessage
-	cur.Images = stripImages(cur.Images)
-	cur.Documents = stripDocuments(cur.Documents)
+	stripMedia(&clone.ConversationState.CurrentMessage.UserInputMessage)
 
 	history := slices.Clone(clone.ConversationState.History)
 	for i := range history {
-		if user := history[i].UserInputMessage; user != nil && len(user.Images)+len(user.Documents) > 0 {
+		if user := history[i].UserInputMessage; user != nil {
 			msg := *user
-			msg.Images = stripImages(msg.Images)
-			msg.Documents = stripDocuments(msg.Documents)
+			stripMedia(&msg)
 			history[i].UserInputMessage = &msg
 		}
 		if arm := history[i].AssistantResponseMessage; arm != nil && arm.ReasoningContent != nil && arm.ReasoningContent.ReasoningText != nil {

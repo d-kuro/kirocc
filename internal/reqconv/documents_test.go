@@ -35,13 +35,13 @@ func pdfDocument(name, data string) kiroproto.Document {
 	return kiroproto.Document{Name: name, Format: "pdf", Source: kiroproto.DocumentSource{Bytes: data}}
 }
 
-func buildCurrent(t *testing.T, msgs []anthropic.Message, tools ...anthropic.Tool) kiroproto.UserInputMessage {
+func buildConversation(t *testing.T, msgs []anthropic.Message, tools ...anthropic.Tool) kiroproto.ConversationState {
 	t.Helper()
 	payload, _, err := BuildPayload(&anthropic.Request{Messages: msgs, Tools: tools}, BuildOptions{ModelID: "claude-sonnet-5"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return payload.ConversationState.CurrentMessage.UserInputMessage
+	return payload.ConversationState
 }
 
 func TestBuildPayload_Documents(t *testing.T) {
@@ -105,7 +105,7 @@ func TestBuildPayload_Documents(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildCurrent(t, []anthropic.Message{userMessage(tt.blocks...)})
+			got := buildConversation(t, []anthropic.Message{userMessage(tt.blocks...)}).CurrentMessage.UserInputMessage
 			if !reflect.DeepEqual(got.Documents, tt.wantDocuments) {
 				t.Errorf("documents = %+v, want %+v", got.Documents, tt.wantDocuments)
 			}
@@ -154,36 +154,29 @@ func TestBuildPayload_DocumentInToolResult(t *testing.T) {
 		"PDF file read: a.pdf\n[document \"document\" from this tool result attached to the message]",
 		"<document>\nplain\n</document>",
 	}
-	check := func(t *testing.T, content string, documents []kiroproto.Document, results []kiroproto.ToolResult) {
-		t.Helper()
-		if !reflect.DeepEqual(documents, wantDocuments) {
-			t.Errorf("documents = %+v, want %+v", documents, wantDocuments)
-		}
-		if got := stdouts(results); !slices.Equal(got, wantStdouts) {
-			t.Errorf("stdout = %q, want %q", got, wantStdouts)
-		}
-		if content != "(document attached)" {
-			t.Errorf("content = %q, want the document placeholder", content)
-		}
+	later := buildConversation(t, append(slices.Clone(msgs),
+		anthropic.Message{Role: "assistant", Content: anthropic.MessageContent{Text: "done"}},
+		anthropic.Message{Role: "user", Content: anthropic.MessageContent{Text: "thanks"}}), readTool)
+	tests := []struct {
+		name string
+		got  kiroproto.UserInputMessage
+	}{
+		{"current message", buildConversation(t, msgs, readTool).CurrentMessage.UserInputMessage},
+		{"history", *later.History[2].UserInputMessage},
 	}
-
-	t.Run("current message", func(t *testing.T) {
-		got := buildCurrent(t, msgs, readTool)
-		check(t, got.Content, got.Documents, got.UserInputMessageContext.ToolResults)
-	})
-	t.Run("history", func(t *testing.T) {
-		payload, _, err := BuildPayload(&anthropic.Request{
-			Tools: []anthropic.Tool{readTool},
-			Messages: append(slices.Clone(msgs),
-				anthropic.Message{Role: "assistant", Content: anthropic.MessageContent{Text: "done"}},
-				anthropic.Message{Role: "user", Content: anthropic.MessageContent{Text: "thanks"}}),
-		}, BuildOptions{ModelID: "claude-sonnet-5"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := payload.ConversationState.History[2].UserInputMessage
-		check(t, got.Content, got.Documents, got.UserInputMessageContext.ToolResults)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !reflect.DeepEqual(tt.got.Documents, wantDocuments) {
+				t.Errorf("documents = %+v, want %+v", tt.got.Documents, wantDocuments)
+			}
+			if got := stdouts(tt.got.UserInputMessageContext.ToolResults); !slices.Equal(got, wantStdouts) {
+				t.Errorf("stdout = %q, want %q", got, wantStdouts)
+			}
+			if tt.got.Content != "(document attached)" {
+				t.Errorf("content = %q, want the document placeholder", tt.got.Content)
+			}
+		})
+	}
 	t.Run("request is not changed", func(t *testing.T) {
 		if got := msgs[2].Content.Blocks[0].Content.Blocks[1]; !reflect.DeepEqual(got, pdfBlock("", "YQ==")) {
 			t.Errorf("document block = %+v, want it unchanged", got)
@@ -198,7 +191,7 @@ func TestBuildPayload_DocumentLimit(t *testing.T) {
 	for range 6 {
 		results = append(results, []anthropic.ContentBlock{pdfBlock("", "YQ==")})
 	}
-	got := buildCurrent(t, readRound(results...), readTool)
+	got := buildConversation(t, readRound(results...), readTool).CurrentMessage.UserInputMessage
 	if len(got.Documents) != 5 {
 		t.Errorf("documents = %d, want 5", len(got.Documents))
 	}
@@ -211,8 +204,7 @@ func TestBuildPayload_DocumentLimit(t *testing.T) {
 // Without tools the tool rounds turn into text. Their images and documents stay
 // attached, so an advisor sees what the executor read.
 func TestBuildPayload_TextualizedToolResultKeepsMedia(t *testing.T) {
-	image := anthropic.ContentBlock{Type: anthropic.BlockTypeImage, Source: &anthropic.MediaSource{Type: "base64", MediaType: "image/png", Data: "aW1n"}}
-	got := buildCurrent(t, readRound([]anthropic.ContentBlock{textBlock("read"), image, pdfBlock("", "YQ==")}))
+	got := buildConversation(t, readRound([]anthropic.ContentBlock{textBlock("read"), imageBlock("aW1n"), pdfBlock("", "YQ==")})).CurrentMessage.UserInputMessage
 	if len(got.Images) != 1 || !reflect.DeepEqual(got.Documents, []kiroproto.Document{pdfDocument("document", "YQ==")}) {
 		t.Errorf("images = %+v, documents = %+v, want one of each", got.Images, got.Documents)
 	}

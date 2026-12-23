@@ -44,26 +44,17 @@ func BuildPayload(req *anthropic.Request, options BuildOptions) (*kiroproto.Payl
 	msgs := Normalize(req.Messages, hasTools)
 	historyMsgs, lastMsg := splitMessages(msgs)
 
-	// Single-pass scan of the current message for tool_results and attachments.
-	// The tool_result IDs also identify which trailing assistant tool round is
-	// still in flight (for redacted reasoning replay in history).
-	toolResults, attached := scanMessageContent(lastMsg.Content)
-	currentToolResultIDs := make([]string, 0, len(toolResults))
-	for _, tr := range toolResults {
-		currentToolResultIDs = append(currentToolResultIDs, tr.ToolUseID)
-	}
-
 	// 3. Build history and place system prompt.
-	history := buildHistory(historyMsgs, nameMap, currentToolResultIDs)
-	history, lastContent := placeSystemPrompt(systemPrompt, history, ExtractTextContent(lastMsg.Content))
+	history := buildHistory(historyMsgs, nameMap, extractToolResultIDs(lastMsg))
+	history = placeSystemPrompt(systemPrompt, history)
 
 	// 4. Build currentMessage.
-	// Extract tool_use IDs from the preceding assistant message for reordering tool results.
 	var precedingToolUseIDs []string
 	if len(historyMsgs) > 0 {
 		precedingToolUseIDs = extractToolUseIDs(historyMsgs[len(historyMsgs)-1])
 	}
-	userInputMessage := buildCurrentMessage(lastContent, options.ModelID, toolEntries, toolResults, attached, precedingToolUseIDs)
+	userInputMessage := buildUserMessage(lastMsg, precedingToolUseIDs, toolEntries, syntheticContinue)
+	userInputMessage.ModelID = options.ModelID
 
 	convState := kiroproto.ConversationState{
 		ConversationID:  options.ConversationID,
@@ -149,14 +140,14 @@ var syntheticAckMessageID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("synthetic-ac
 // placeSystemPrompt inserts the system prompt as a dedicated history entry pair
 // (user message + synthetic assistant ack). kiro-cli sends this pair in every
 // request, even the first one.
-// Returns a new history slice (original is not mutated) and the updated lastContent.
-func placeSystemPrompt(systemPrompt string, history []kiroproto.HistoryEntry, lastContent string) ([]kiroproto.HistoryEntry, string) {
+// Returns a new history slice (original is not mutated).
+func placeSystemPrompt(systemPrompt string, history []kiroproto.HistoryEntry) []kiroproto.HistoryEntry {
 	if systemPrompt == "" {
-		return history, lastContent
+		return history
 	}
 	// Always build the system prompt pair: user message + synthetic assistant ack.
 	systemPair := []kiroproto.HistoryEntry{
-		{UserInputMessage: &kiroproto.HistoryUserInputMessage{
+		{UserInputMessage: &kiroproto.UserInputMessage{
 			Content: systemPrompt,
 			Origin:  kiroproto.OriginKiroCLI,
 		}},
@@ -168,29 +159,36 @@ func placeSystemPrompt(systemPrompt string, history []kiroproto.HistoryEntry, la
 	newHistory := make([]kiroproto.HistoryEntry, 0, len(systemPair)+len(history))
 	newHistory = append(newHistory, systemPair...)
 	newHistory = append(newHistory, history...)
-	return newHistory, lastContent
+	return newHistory
 }
 
-// buildCurrentMessage constructs the Kiro UserInputMessage from the last Anthropic message.
-func buildCurrentMessage(lastContent, modelID string, toolEntries []kiroproto.ToolEntry, toolResults []kiroproto.ToolResult, attached attachments, precedingToolUseIDs []string) kiroproto.UserInputMessage {
-	msg := kiroproto.UserInputMessage{
-		Content:   lastContent,
-		ModelID:   modelID,
+// buildUserMessage converts a normalized user message, current or in history, to
+// Kiro's form. Its tool results follow the order of precedingToolUseIDs, the tool
+// calls of the assistant message before it.
+//
+// placeholder is the content of a message without any, which Kiro rejects. As in
+// kiro-cli, a message with tool results keeps its content empty.
+func buildUserMessage(msg anthropic.Message, precedingToolUseIDs []string, tools []kiroproto.ToolEntry, placeholder string) kiroproto.UserInputMessage {
+	msg.Content.Blocks = convertDocuments(msg.Content.Blocks, make(map[string]bool))
+	toolResults, attached := scanMessageContent(msg.Content)
+	out := kiroproto.UserInputMessage{
+		Content:   ExtractTextContent(msg.Content),
 		Origin:    kiroproto.OriginKiroCLI,
 		Images:    attached.images,
 		Documents: attached.documents,
 	}
-
-	toolResults = ReorderToolResults(toolResults, precedingToolUseIDs)
-	if len(toolEntries) > 0 || len(toolResults) > 0 {
-		msg.UserInputMessageContext = &kiroproto.UserInputMessageContext{Tools: toolEntries, ToolResults: toolResults}
+	if len(tools) > 0 || len(toolResults) > 0 {
+		out.UserInputMessageContext = &kiroproto.UserInputMessageContext{
+			Tools:       tools,
+			ToolResults: ReorderToolResults(toolResults, precedingToolUseIDs),
+		}
 	}
-
-	// Match the observed kiro-cli continuation shape:
-	// tool-result-only turns keep empty currentMessage.content instead of "Continue".
-	if msg.Content == "" && len(toolResults) == 0 {
-		msg.Content = syntheticContinue
+	switch {
+	case out.Content != "":
+	case len(out.Documents) > 0:
+		out.Content = documentPlaceholder
+	case len(toolResults) == 0:
+		out.Content = placeholder
 	}
-
-	return msg
+	return out
 }

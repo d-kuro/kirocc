@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -100,18 +100,8 @@ func TestClient_List(t *testing.T) {
 		},
 		{ID: "claude-haiku-4.5", MaxInputTokens: 200_000, MaxOutputTokens: 64_000},
 	}
-	if len(got) != len(want) {
-		t.Fatalf("got %d models, want %d: %+v", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i].ID != want[i].ID ||
-			got[i].MaxInputTokens != want[i].MaxInputTokens ||
-			got[i].MaxOutputTokens != want[i].MaxOutputTokens ||
-			!slices.Equal(got[i].EffortEnum, want[i].EffortEnum) ||
-			!slices.Equal(got[i].ThinkingTypes, want[i].ThinkingTypes) ||
-			got[i].MaxTokens != want[i].MaxTokens {
-			t.Errorf("model %d = %+v, want %+v", i, got[i], want[i])
-		}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("models = %+v, want %+v", got, want)
 	}
 }
 

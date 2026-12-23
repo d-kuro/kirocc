@@ -23,6 +23,17 @@ func extractToolUseIDs(msg anthropic.Message) []string {
 	return ids
 }
 
+// extractToolResultIDs returns the tool_use IDs a message's tool results answer.
+func extractToolResultIDs(msg anthropic.Message) []string {
+	var ids []string
+	for _, b := range msg.Content.Blocks {
+		if b.IsToolResult() {
+			ids = append(ids, b.ToolUseID)
+		}
+	}
+	return ids
+}
+
 // extractReplayableRedactedThinking returns the redacted reasoning blob to
 // replay for the in-flight tool round, or "" when no blob is attributable to
 // it.
@@ -90,57 +101,36 @@ func signedThinking(content anthropic.MessageContent) *kiroproto.ReasoningConten
 	return nil
 }
 
-// answersToolUses reports whether any of resultIDs answers one of the given
-// tool uses — i.e. the assistant's tool round is the one currently being
-// continued.
-func answersToolUses(toolUses []kiroproto.HistoryToolUse, resultIDs []string) bool {
-	for _, tu := range toolUses {
-		if slices.Contains(resultIDs, tu.ToolUseID) {
-			return true
-		}
+// replayedReasoning returns the reasoning to send back with an assistant message,
+// or nil. Signed thinking goes back with every message, as the Anthropic API
+// expects of its clients. A redacted blob goes back only while its tool round is
+// in flight: captures show GPT turns omit reasoningContent once completed.
+//
+// answeredIDs are the tool calls the current user message answers, if msg is the
+// message right before it.
+func replayedReasoning(msg anthropic.Message, answeredIDs []string) *kiroproto.ReasoningContent {
+	if data := extractReplayableRedactedThinking(msg, answeredIDs); data != "" {
+		return &kiroproto.ReasoningContent{RedactedContent: data}
 	}
-	return false
+	return signedThinking(msg.Content)
 }
 
 // buildHistory converts normalized Anthropic messages to Kiro history entries.
-// Signed thinking is replayed on every assistant message, as the Anthropic API
-// expects of its clients.
 //
 // currentToolResultIDs are the tool_use IDs referenced by the current (last)
-// user message's tool_result blocks. A redacted reasoning blob is replayed
-// only on the trailing assistant message whose tool_use IDs those results
-// answer — captures show GPT turns omit reasoningContent once completed.
+// user message's tool_result blocks. See replayedReasoning.
 func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolResultIDs []string) []kiroproto.HistoryEntry {
 	var history []kiroproto.HistoryEntry
 
 	for i, msg := range msgs {
 		switch msg.Role {
 		case "user":
-			toolResults, attached := scanMessageContent(msg.Content)
-			content := ExtractTextContent(msg.Content)
-			// Kiro rejects a history entry that carries no content at all, so an
-			// image-only message (its text is empty once the image block is
-			// extracted) needs the same placeholder the normalizer uses for
-			// synthetic turns. Tool-result turns legitimately keep empty content.
-			if content == "" && len(toolResults) == 0 {
-				content = syntheticEmpty
+			var precedingToolUseIDs []string
+			if i > 0 {
+				precedingToolUseIDs = extractToolUseIDs(msgs[i-1])
 			}
-			userMsg := &kiroproto.HistoryUserInputMessage{
-				Content:   content,
-				Origin:    kiroproto.OriginKiroCLI,
-				Images:    attached.images,
-				Documents: attached.documents,
-			}
-			// Reorder tool results to match the preceding assistant's tool_use order.
-			if len(toolResults) > 1 && i > 0 && msgs[i-1].Role == "assistant" {
-				toolResults = ReorderToolResults(toolResults, extractToolUseIDs(msgs[i-1]))
-			}
-			if len(toolResults) > 0 {
-				userMsg.UserInputMessageContext = &kiroproto.UserInputMessageContext{
-					ToolResults: toolResults,
-				}
-			}
-			history = append(history, kiroproto.HistoryEntry{UserInputMessage: userMsg})
+			userMsg := buildUserMessage(msg, precedingToolUseIDs, nil, syntheticEmpty)
+			history = append(history, kiroproto.HistoryEntry{UserInputMessage: &userMsg})
 
 		case "assistant":
 			content := ExtractTextContent(msg.Content)
@@ -158,27 +148,17 @@ func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolRes
 				idSeedBuilder.WriteByte(':')
 				idSeedBuilder.WriteString(tu.ToolUseID)
 			}
-			arm := &kiroproto.AssistantResponseMessage{
-				MessageID:        uuid.NewSHA1(uuid.NameSpaceURL, []byte(idSeedBuilder.String())).String(),
-				Content:          content,
-				ReasoningContent: signedThinking(msg.Content),
+			var answeredIDs []string
+			if i == len(msgs)-1 {
+				answeredIDs = currentToolResultIDs
 			}
-
-			// kiro-cli leaves thinking blocks out of history toolUses.
-			if len(allToolUses) > 0 {
-				arm.ToolUses = allToolUses
-
-				// Replay the redacted reasoning blob only when this assistant's
-				// tool round is still in flight (the current user message
-				// answers its tool_use IDs) and it is the last assistant entry.
-				if i == len(msgs)-1 && answersToolUses(allToolUses, currentToolResultIDs) {
-					if data := extractReplayableRedactedThinking(msg, currentToolResultIDs); data != "" {
-						arm.ReasoningContent = &kiroproto.ReasoningContent{RedactedContent: data}
-					}
-				}
-			}
-
-			history = append(history, kiroproto.HistoryEntry{AssistantResponseMessage: arm})
+			history = append(history, kiroproto.HistoryEntry{AssistantResponseMessage: &kiroproto.AssistantResponseMessage{
+				MessageID: uuid.NewSHA1(uuid.NameSpaceURL, []byte(idSeedBuilder.String())).String(),
+				Content:   content,
+				// kiro-cli leaves thinking blocks out of history toolUses.
+				ToolUses:         allToolUses,
+				ReasoningContent: replayedReasoning(msg, answeredIDs),
+			}})
 		}
 	}
 	return history

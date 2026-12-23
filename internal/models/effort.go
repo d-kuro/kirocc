@@ -110,13 +110,18 @@ func SupportsThinking(kiroModel, thinkingType string) bool {
 	return slices.Contains(capabilityOf(kiroModel).thinking, thinkingType)
 }
 
-// MinMaxTokens is the smallest max_tokens Kiro accepts; a lower value is a 400.
-const MinMaxTokens = 1024
+// minMaxTokens is the smallest max_tokens Kiro accepts; a lower value is a 400.
+const minMaxTokens = 1024
 
-// SupportsMaxTokens reports whether the given Kiro model accepts max_tokens in
-// additionalModelRequestFields. Other models answer the field with a 400.
-func SupportsMaxTokens(kiroModel string) bool {
-	return capabilityOf(kiroModel).maxTokens
+// ResolveMaxTokens returns the max_tokens to send for the given Kiro model, or 0
+// (field omitted) when none was requested or the model answers the field with a
+// 400. A value under Kiro's minimum is raised to it, which still bounds what is
+// generated and billed.
+func ResolveMaxTokens(kiroModel string, requested int) int {
+	if requested <= 0 || !capabilityOf(kiroModel).maxTokens {
+		return 0
+	}
+	return max(requested, minMaxTokens)
 }
 
 // ResolveEffort returns the effort level to send for the given Kiro model.

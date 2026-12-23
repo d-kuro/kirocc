@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 )
@@ -42,19 +41,16 @@ func TestE2E_MaxTokens(t *testing.T) {
 					tt.model, tt.maxTokens, stream, tt.tools))
 				defer func() { _ = resp.Body.Close() }()
 				requireStatus(t, resp, 200)
-				body, err := io.ReadAll(resp.Body)
-				if err != nil {
-					t.Fatal(err)
-				}
+				body := readAll(t, resp)
 				requireCaptured(t, client)
 
 				if got := string(mustJSON(client.captured.AdditionalModelRequestFields)); got != tt.wantFields {
 					t.Errorf("additionalModelRequestFields = %s, want %s", got, tt.wantFields)
 				}
-				if got := strings.Count(string(body), "aaaaaaaaaa") * 10; got != tt.wantLen {
+				if got := strings.Count(body, "aaaaaaaaaa") * 10; got != tt.wantLen {
 					t.Errorf("text length = %d, want %d", got, tt.wantLen)
 				}
-				if !strings.Contains(string(body), `"stop_reason":"`+tt.wantStop+`"`) {
+				if !strings.Contains(body, `"stop_reason":"`+tt.wantStop+`"`) {
 					t.Errorf("want stop_reason %s in:\n%s", tt.wantStop, body)
 				}
 			})

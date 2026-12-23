@@ -388,16 +388,6 @@ GPT reasoning streams as opaque `redacted_thinking` blocks (base64 blobs, no vis
 
 The context window is 1M; limits are enforced by the backend, not the proxy. Kiro bills requests above 272k input tokens at [double the credit rate](https://kiro.dev/docs/models/).
 
-### Documents
-
-`document` blocks are handled by source, in user messages and inside tool results:
-
-- Base64 `application/pdf` → attached to the Kiro message. The name comes from `title`, reduced to the characters Kiro allows.
-- `text` → inlined as text.
-- `url`, `file`, `content` and other media types → replaced by a note that tells the model the document is not attached.
-
-Kiro accepts at most 5 documents per message and 100 pages per PDF. From the sixth document of a message on, the model gets the same kind of note. A PDF that is too long or password protected fails with the Anthropic error message that Claude Code recognizes. `citations` is ignored.
-
 #### Model picker integration (discovery aliases)
 
 Claude Code's [gateway model discovery](https://code.claude.com/docs/en/llm-gateway-protocol) fetches `GET /v1/models` and adds the results to the `/model` picker — but it silently drops any ID that doesn't start with `claude` or `anthropic`, so the bare `gpt-5.6-*` IDs never appear. kirocc therefore also advertises `claude-` prefixed discovery aliases:
@@ -421,6 +411,16 @@ claude
 ```
 
 The picker shows them under "From gateway" using the `display_name` values above. The canonical `gpt-5.6-*` IDs still work everywhere else (`--model gpt-5.6-sol`, `ANTHROPIC_MODEL`, direct API calls).
+
+### Documents
+
+`document` blocks are handled by source, in user messages and inside tool results:
+
+- Base64 `application/pdf` → attached to the Kiro message. The name comes from `title`, reduced to the characters Kiro allows.
+- `text` → inlined as text.
+- `url`, `file`, `content` and other media types → replaced by a note that tells the model the document is not attached.
+
+Kiro accepts at most 5 documents per message and 100 pages per PDF. From the sixth document of a message on, the model gets the same kind of note. A PDF that is too long or password protected fails with the Anthropic error message that Claude Code recognizes. `citations` is ignored.
 
 ### Tool Search
 

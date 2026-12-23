@@ -24,7 +24,7 @@ func TestE2E_ThinkingReplay(t *testing.T) {
 	first := postForResult(t, url, request(thinkingModel, question))
 	var thinking, signature string
 	var toolUse map[string]any
-	for _, block := range first.Content {
+	for _, block := range first.Content.Blocks {
 		switch block.Type {
 		case "thinking":
 			thinking, signature = block.Thinking, block.Signature
@@ -55,7 +55,7 @@ func TestE2E_ThinkingReplay(t *testing.T) {
 					map[string]any{"type": "tool_result", "tool_use_id": toolUse["id"], "content": "500 crates"},
 				}},
 			))
-			if result.StopReason != "end_turn" || result.text() == "" {
+			if result.StopReason != "end_turn" || result.Content.String() == "" {
 				t.Errorf("reply = %+v, want a final answer", result)
 			}
 		})

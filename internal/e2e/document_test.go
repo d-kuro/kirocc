@@ -9,31 +9,17 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/d-kuro/kirocc/internal/anthropic"
 )
 
 // messageResult is the part of a non-streaming response these tests read.
 type messageResult struct {
-	StopReason string `json:"stop_reason"`
-	Content    []struct {
-		Type      string         `json:"type"`
-		Text      string         `json:"text"`
-		Thinking  string         `json:"thinking"`
-		Signature string         `json:"signature"`
-		ID        string         `json:"id"`
-		Name      string         `json:"name"`
-		Input     map[string]any `json:"input"`
-	} `json:"content"`
-	Usage struct {
+	StopReason string                   `json:"stop_reason"`
+	Content    anthropic.MessageContent `json:"content"`
+	Usage      struct {
 		OutputTokens int `json:"output_tokens"`
 	} `json:"usage"`
-}
-
-func (r messageResult) text() string {
-	var b strings.Builder
-	for _, block := range r.Content {
-		b.WriteString(block.Text)
-	}
-	return b.String()
 }
 
 func postForResult(t *testing.T, url string, request map[string]any) messageResult {
@@ -105,8 +91,8 @@ func TestE2E_Documents(t *testing.T) {
 				result := postForResult(t, url, map[string]any{
 					"model": model, "max_tokens": 2048, "messages": position.messages, "tools": []any{readTool},
 				})
-				if !strings.Contains(result.text(), "PELICAN") {
-					t.Errorf("reply = %q, want PELICAN", result.text())
+				if !strings.Contains(result.Content.String(), "PELICAN") {
+					t.Errorf("reply = %q, want PELICAN", result.Content.String())
 				}
 			})
 		}

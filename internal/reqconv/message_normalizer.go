@@ -17,7 +17,6 @@ const (
 // server-side tool rounds are split into the user/assistant alternation Kiro
 // requires first (it inspects the original packed assistant blocks), then tool
 // content handling, role normalization, merging, and alternation fixups.
-// Documents come last because Kiro's limits on them apply to a merged message.
 func Normalize(msgs []anthropic.Message, hasTools bool) []anthropic.Message {
 	msgs = ExpandServerToolResults(msgs)
 	msgs = textualizeToolContent(msgs, hasTools)
@@ -25,7 +24,6 @@ func Normalize(msgs []anthropic.Message, hasTools bool) []anthropic.Message {
 	msgs = mergeAdjacentSameRole(msgs)
 	msgs = ensureStartsWithUser(msgs)
 	msgs = ensureAlternatingRoles(msgs)
-	msgs = normalizeDocuments(msgs)
 	return msgs
 }
 

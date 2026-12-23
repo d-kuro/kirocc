@@ -161,7 +161,7 @@ func (s *Service) buildOptions(ctx context.Context, req *anthropic.Request, kiro
 		ConversationID: conversationID,
 		Effort:         resolveEffort(ctx, kiroModel, req),
 		Thinking:       resolveThinking(ctx, kiroModel, req, suffixThinking),
-		MaxTokens:      upstreamMaxTokens(kiroModel, req.MaxTokens),
+		MaxTokens:      models.ResolveMaxTokens(kiroModel, req.MaxTokens),
 		ToolSearchCtx:  tsCtx,
 		// models.ResolveKnown is strict by design: an unknown advisor model must
 		// yield model_not_found, never a silent downgrade to a default model.

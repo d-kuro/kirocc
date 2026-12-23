@@ -16,7 +16,7 @@ type attachments struct {
 }
 
 // add collects b if it is an image or document block. Documents are expected to
-// have passed normalizeDocuments.
+// have passed convertDocuments.
 func (a *attachments) add(b anthropic.ContentBlock) {
 	if b.Source == nil {
 		return

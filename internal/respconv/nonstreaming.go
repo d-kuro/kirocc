@@ -98,11 +98,6 @@ func (n *NonStreamingAccumulator) ReasoningBlocks() []anthropic.ContentBlock {
 	return n.acc.ReasoningBlocks()
 }
 
-// RedactedContents returns the redacted reasoning blobs accumulated so far.
-func (n *NonStreamingAccumulator) RedactedContents() []string {
-	return n.acc.RedactedContents
-}
-
 // Credits returns the per-response credit consumption from meteringEvent.
 // The bool is false if no meteringEvent was received.
 func (n *NonStreamingAccumulator) Credits() (float64, bool) {

@@ -99,7 +99,7 @@ func TestCountPayload_HistoryImagesAndNoMutation(t *testing.T) {
 			},
 			History: []kiroproto.HistoryEntry{
 				{
-					UserInputMessage: &kiroproto.HistoryUserInputMessage{
+					UserInputMessage: &kiroproto.UserInputMessage{
 						Content: "earlier",
 						Images: []kiroproto.Image{
 							{Format: "png", Source: kiroproto.ImageSource{Bytes: b64}},
@@ -136,7 +136,7 @@ func TestCountPayload_Documents(t *testing.T) {
 		p := &kiroproto.Payload{}
 		documents := []kiroproto.Document{{Name: "document", Format: "pdf", Source: kiroproto.DocumentSource{Bytes: data}}}
 		if history {
-			p.ConversationState.History = []kiroproto.HistoryEntry{{UserInputMessage: &kiroproto.HistoryUserInputMessage{Documents: documents}}}
+			p.ConversationState.History = []kiroproto.HistoryEntry{{UserInputMessage: &kiroproto.UserInputMessage{Documents: documents}}}
 		} else {
 			p.ConversationState.CurrentMessage.UserInputMessage.Documents = documents
 		}

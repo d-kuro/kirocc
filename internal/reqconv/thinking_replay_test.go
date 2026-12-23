@@ -14,11 +14,9 @@ func TestBuildPayload_SignedThinkingReplay(t *testing.T) {
 	thinking := func(text, signature string) anthropic.ContentBlock {
 		return anthropic.ContentBlock{Type: anthropic.BlockTypeThinking, Thinking: text, Signature: signature}
 	}
-	text := anthropic.ContentBlock{Type: anthropic.BlockTypeText, Text: "answer"}
+	text := textBlock("answer")
 	toolUse := anthropic.ContentBlock{Type: anthropic.BlockTypeToolUse, ID: "toolu_1", Name: "read", Input: map[string]any{}}
-	toolResult := anthropic.Message{Role: "user", Content: anthropic.MessageContent{Blocks: []anthropic.ContentBlock{
-		{Type: anthropic.BlockTypeToolResult, ToolUseID: "toolu_1", Content: anthropic.MessageContent{Text: "ok"}},
-	}}}
+	toolResult := userMessage(anthropic.ContentBlock{Type: anthropic.BlockTypeToolResult, ToolUseID: "toolu_1", Content: anthropic.MessageContent{Text: "ok"}})
 	assistant := func(blocks ...anthropic.ContentBlock) anthropic.Message {
 		return anthropic.Message{Role: "assistant", Content: anthropic.MessageContent{Blocks: blocks}}
 	}

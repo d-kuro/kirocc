@@ -30,7 +30,7 @@ func TestE2E_MaxTokens(t *testing.T) {
 			if got := result.Usage.OutputTokens; got > maxTokens {
 				t.Errorf("output_tokens = %d, want at most %d", got, maxTokens)
 			}
-			t.Logf("output_tokens = %d, blocks = %d", result.Usage.OutputTokens, len(result.Content))
+			t.Logf("output_tokens = %d, blocks = %d", result.Usage.OutputTokens, len(result.Content.Blocks))
 		})
 	}
 }

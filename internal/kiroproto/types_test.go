@@ -61,7 +61,7 @@ func TestPayload_MarshalJSON_WithHistory(t *testing.T) {
 			},
 			History: []HistoryEntry{
 				{
-					UserInputMessage: &HistoryUserInputMessage{
+					UserInputMessage: &UserInputMessage{
 						Content: "Hello",
 						ModelID: "claude-sonnet-4.6",
 						Origin:  "AI_EDITOR",

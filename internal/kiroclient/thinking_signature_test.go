@@ -50,7 +50,7 @@ func TestHTTPClient_InvalidThinkingSignature(t *testing.T) {
 			defer srv.Close()
 
 			payload := &kiroproto.Payload{ConversationState: kiroproto.ConversationState{History: []kiroproto.HistoryEntry{
-				{UserInputMessage: &kiroproto.HistoryUserInputMessage{Content: "hi"}},
+				{UserInputMessage: &kiroproto.UserInputMessage{Content: "hi"}},
 				{AssistantResponseMessage: &kiroproto.AssistantResponseMessage{
 					Content:          "hello",
 					ReasoningContent: &kiroproto.ReasoningContent{ReasoningText: &kiroproto.ReasoningText{Text: "plan", Signature: "foreign"}},

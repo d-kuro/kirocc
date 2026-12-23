@@ -209,7 +209,7 @@ func TestSetCatalog_ThinkingFallback(t *testing.T) {
 	}
 }
 
-func TestSupportsMaxTokens(t *testing.T) {
+func TestResolveMaxTokens(t *testing.T) {
 	resetCatalog(t)
 	SetCatalog([]CatalogModel{
 		{ID: "claude-opus-9", MaxTokens: true},
@@ -219,21 +219,25 @@ func TestSupportsMaxTokens(t *testing.T) {
 	tests := []struct {
 		name      string
 		kiroModel string
-		want      bool
+		requested int
+		want      int
 	}{
-		{"built-in", "claude-sonnet-5", true},
-		{"built-in 1M SKU", "claude-opus-4.6-1m", true},
-		{"built-in without the field", "claude-haiku-4.5", false},
-		{"gpt", "gpt-5.6-sol", false},
-		{"auto", "auto", false},
-		{"discovered", "claude-opus-9", true},
-		{"discovered without the field", "claude-plain-1", false},
-		{"model absent from catalog", "claude-absent", false},
+		{"built-in", "claude-sonnet-5", 32000, 32000},
+		{"built-in 1M SKU", "claude-opus-4.6-1m", 32000, 32000},
+		{"Kiro's minimum", "claude-sonnet-5", 1024, 1024},
+		{"below Kiro's minimum", "claude-sonnet-5", 100, 1024},
+		{"not requested", "claude-sonnet-5", 0, 0},
+		{"built-in without the field", "claude-haiku-4.5", 32000, 0},
+		{"gpt", "gpt-5.6-sol", 32000, 0},
+		{"auto", "auto", 32000, 0},
+		{"discovered", "claude-opus-9", 32000, 32000},
+		{"discovered without the field", "claude-plain-1", 32000, 0},
+		{"model absent from catalog", "claude-absent", 32000, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := SupportsMaxTokens(tt.kiroModel); got != tt.want {
-				t.Errorf("SupportsMaxTokens(%q) = %v, want %v", tt.kiroModel, got, tt.want)
+			if got := ResolveMaxTokens(tt.kiroModel, tt.requested); got != tt.want {
+				t.Errorf("ResolveMaxTokens(%q, %d) = %d, want %d", tt.kiroModel, tt.requested, got, tt.want)
 			}
 		})
 	}

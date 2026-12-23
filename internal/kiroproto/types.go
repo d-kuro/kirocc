@@ -66,7 +66,9 @@ type CurrentMessage struct {
 	UserInputMessage UserInputMessage `json:"userInputMessage"`
 }
 
-// UserInputMessage represents a user's input in the Kiro API.
+// UserInputMessage represents a user's input in the Kiro API, both as the current
+// message and in history. Images and documents of an earlier turn go into every
+// following request, so they stay visible to the model.
 type UserInputMessage struct {
 	Content                 string                   `json:"content"`
 	ModelID                 string                   `json:"modelId,omitempty"`
@@ -139,7 +141,7 @@ type DocumentSource struct {
 
 // HistoryEntry is a union: either userInputMessage or assistantResponseMessage.
 type HistoryEntry struct {
-	UserInputMessage         *HistoryUserInputMessage  `json:"userInputMessage,omitempty"`
+	UserInputMessage         *UserInputMessage         `json:"userInputMessage,omitempty"`
 	AssistantResponseMessage *AssistantResponseMessage `json:"assistantResponseMessage,omitempty"`
 }
 
@@ -151,21 +153,8 @@ func (he HistoryEntry) MarshalJSONTo(enc *jsontext.Encoder) error {
 		}{AssistantResponseMessage: he.AssistantResponseMessage})
 	}
 	return json.MarshalEncode(enc, struct {
-		UserInputMessage *HistoryUserInputMessage `json:"userInputMessage"`
+		UserInputMessage *UserInputMessage `json:"userInputMessage"`
 	}{UserInputMessage: he.UserInputMessage})
-}
-
-// HistoryUserInputMessage is a user message within history. It carries the same
-// fields as UserInputMessage, images and documents included: history entries are
-// the same userInputMessage shape, so an image or document sent in an earlier
-// turn stays visible to the model on every following request.
-type HistoryUserInputMessage struct {
-	Content                 string                   `json:"content"`
-	ModelID                 string                   `json:"modelId,omitempty"`
-	Origin                  string                   `json:"origin,omitempty"`
-	UserInputMessageContext *UserInputMessageContext `json:"userInputMessageContext,omitempty"`
-	Images                  []Image                  `json:"images,omitempty"`
-	Documents               []Document               `json:"documents,omitempty"`
 }
 
 // AssistantResponseMessage is an assistant message within history.
