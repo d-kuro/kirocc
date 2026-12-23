@@ -123,7 +123,8 @@ func (o *serverToolOrchestrator) run(ctx context.Context, w http.ResponseWriter,
 func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *streamSession) string {
 	_, short := logging.TraceIDs(ctx)
 
-	sw := respconv.NewSSEWriter(ctx, session, o.responseModel, o.contextWindowSize, o.req.StopSequences, o.req.MaxTokens, 0)
+	maxTokens := localMaxTokens(o.buildOpts.ModelID, o.req.MaxTokens)
+	sw := respconv.NewSSEWriter(ctx, session, o.responseModel, o.contextWindowSize, o.req.StopSequences, maxTokens, 0)
 	sw.OnVisibleOutput = session.Promote
 	sw.SetDrainOnStop(models.IsReasoningModel(o.buildOpts.ModelID))
 	// Loop-invariant: ResetAccumulator preserves the drop set across rounds.
@@ -165,7 +166,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 			in, out := sw.Usage()
 			credits, hasCredits := sw.Credits()
 			totals.addCompleted(in, out, credits, hasCredits)
-			sw.ResetAccumulator(o.contextWindowSize, o.req.StopSequences, o.req.MaxTokens, 0)
+			sw.ResetAccumulator(o.contextWindowSize, o.req.StopSequences, maxTokens, 0)
 		}
 
 		var interceptedName string
@@ -411,6 +412,7 @@ func (o *serverToolOrchestrator) handleStreaming(ctx context.Context, session *s
 func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.ResponseWriter) string {
 	_, short := logging.TraceIDs(ctx)
 
+	maxTokens := localMaxTokens(o.buildOpts.ModelID, o.req.MaxTokens)
 	msgs := slices.Clone(o.req.Messages)
 
 	var orderedBlocks []any
@@ -438,7 +440,7 @@ func (o *serverToolOrchestrator) handleNonStreaming(ctx context.Context, w http.
 			return ""
 		}
 
-		acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, o.req.StopSequences, o.req.MaxTokens, 0)
+		acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, o.req.StopSequences, maxTokens, 0)
 		acc.SetDropToolNames(dropNames...)
 		acc.SetToolNameMap(nameMap.ReverseMap())
 

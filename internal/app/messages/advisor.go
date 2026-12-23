@@ -98,10 +98,9 @@ func (o *serverToolOrchestrator) runAdvisorSubcall(ctx context.Context, short st
 	defer func() { _ = apiResp.Body.Close() }()
 
 	// The advisor has no tools, so the response is thinking + text only.
-	// MaxTokens from the tool definition is enforced by the accumulator budget,
-	// which yields a genuine max_tokens stop reason when hit. PromptTokens is
-	// the pre-counted input fallback for when upstream omits tokenUsage.
-	acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, nil, o.advCtx.MaxTokens, apiResp.PromptTokens)
+	// PromptTokens is the pre-counted input fallback for when upstream omits
+	// tokenUsage.
+	acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, nil, localMaxTokens(o.advCtx.KiroModel, o.advCtx.MaxTokens), apiResp.PromptTokens)
 	var hasError bool
 	err = kiroproto.ParseStream(ctx, apiResp.Body, func(e kiroproto.Event) bool {
 		if d := acc.ProcessEvent(e); d.IsError {
@@ -234,6 +233,7 @@ func (o *serverToolOrchestrator) buildAdvisorPayload(msgs []anthropic.Message) (
 	opts := reqconv.BuildOptions{
 		ProfileARN: o.buildOpts.ProfileARN,
 		ModelID:    o.advCtx.KiroModel,
+		MaxTokens:  upstreamMaxTokens(o.advCtx.KiroModel, o.advCtx.MaxTokens),
 	}
 	payload, _, err := reqconv.BuildPayload(&subReq, opts)
 	return payload, err

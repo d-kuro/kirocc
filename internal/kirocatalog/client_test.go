@@ -96,6 +96,7 @@ func TestClient_List(t *testing.T) {
 			MaxOutputTokens: 128_000,
 			EffortEnum:      []string{"low", "medium", "high", "xhigh", "max"},
 			ThinkingTypes:   []string{"adaptive", "disabled"},
+			MaxTokens:       true,
 		},
 		{ID: "claude-haiku-4.5", MaxInputTokens: 200_000, MaxOutputTokens: 64_000},
 	}
@@ -107,7 +108,8 @@ func TestClient_List(t *testing.T) {
 			got[i].MaxInputTokens != want[i].MaxInputTokens ||
 			got[i].MaxOutputTokens != want[i].MaxOutputTokens ||
 			!slices.Equal(got[i].EffortEnum, want[i].EffortEnum) ||
-			!slices.Equal(got[i].ThinkingTypes, want[i].ThinkingTypes) {
+			!slices.Equal(got[i].ThinkingTypes, want[i].ThinkingTypes) ||
+			got[i].MaxTokens != want[i].MaxTokens {
 			t.Errorf("model %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}

@@ -19,6 +19,8 @@ type CatalogModel struct {
 	// ThinkingTypes lists the accepted thinking.type values. Empty means the
 	// model has no thinking field.
 	ThinkingTypes []string
+	// MaxTokens reports whether the model accepts max_tokens.
+	MaxTokens bool
 }
 
 // catalog holds mappings derived from Kiro's model catalog. It is consulted
@@ -53,7 +55,7 @@ func SetCatalog(discovered []CatalogModel) []string {
 		if !strings.HasPrefix(d.ID, "claude-") {
 			continue
 		}
-		capabilities[d.ID] = modelCapability{levels: d.EffortEnum, thinking: d.ThinkingTypes}
+		capabilities[d.ID] = modelCapability{levels: d.EffortEnum, thinking: d.ThinkingTypes, maxTokens: d.MaxTokens}
 		if _, ok := builtin[d.ID]; !ok {
 			added = append(added, d.ID)
 		}

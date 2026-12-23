@@ -209,6 +209,36 @@ func TestSetCatalog_ThinkingFallback(t *testing.T) {
 	}
 }
 
+func TestSupportsMaxTokens(t *testing.T) {
+	resetCatalog(t)
+	SetCatalog([]CatalogModel{
+		{ID: "claude-opus-9", MaxTokens: true},
+		{ID: "claude-plain-1"},
+	})
+
+	tests := []struct {
+		name      string
+		kiroModel string
+		want      bool
+	}{
+		{"built-in", "claude-sonnet-5", true},
+		{"built-in 1M SKU", "claude-opus-4.6-1m", true},
+		{"built-in without the field", "claude-haiku-4.5", false},
+		{"gpt", "gpt-5.6-sol", false},
+		{"auto", "auto", false},
+		{"discovered", "claude-opus-9", true},
+		{"discovered without the field", "claude-plain-1", false},
+		{"model absent from catalog", "claude-absent", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SupportsMaxTokens(tt.kiroModel); got != tt.want {
+				t.Errorf("SupportsMaxTokens(%q) = %v, want %v", tt.kiroModel, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSetCatalog_ListModelsIncludesDiscovered(t *testing.T) {
 	resetCatalog(t)
 	t.Setenv("KIROCC_MODEL_MAPPINGS", "")

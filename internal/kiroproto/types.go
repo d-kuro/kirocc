@@ -22,12 +22,13 @@ type Payload struct {
 }
 
 // AdditionalModelRequestFields carries model-specific request options at the
-// request root (sibling of conversationState/profileArn). OutputConfig and
-// Thinking belong to the Claude family, Reasoning to the GPT 5.6 family; the
-// backend schemas are mutually exclusive per model.
+// request root (sibling of conversationState/profileArn). OutputConfig,
+// Thinking and MaxTokens belong to the Claude family, Reasoning to the GPT 5.6
+// family; the backend schemas are mutually exclusive per model.
 type AdditionalModelRequestFields struct {
 	OutputConfig *OutputConfig    `json:"output_config,omitempty"`
 	Thinking     *ThinkingConfig  `json:"thinking,omitempty"`
+	MaxTokens    int              `json:"max_tokens,omitzero"`
 	Reasoning    *ReasoningConfig `json:"reasoning,omitempty"`
 }
 

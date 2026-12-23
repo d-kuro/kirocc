@@ -20,7 +20,10 @@ type BuildOptions struct {
 	Effort string
 	// Thinking is the resolved thinking configuration. Nil means the model has
 	// no thinking field or the client did not ask, and the field is omitted.
-	Thinking      *kiroproto.ThinkingConfig
+	Thinking *kiroproto.ThinkingConfig
+	// MaxTokens is the output limit Kiro enforces. Zero means the model has no
+	// such field or the client set no limit, and the field is omitted.
+	MaxTokens     int
 	ToolSearchCtx *toolsearch.Context
 	AdvisorCtx    *advisor.Context
 	WebSearchCtx  *websearch.Context
@@ -79,13 +82,14 @@ func BuildPayload(req *anthropic.Request, options BuildOptions) (*kiroproto.Payl
 	return payload, nameMap, nil
 }
 
-// additionalModelRequestFields maps the resolved effort and thinking to the
-// schema of the target model, or returns nil when there is nothing to send.
+// additionalModelRequestFields maps the resolved effort, thinking and output
+// limit to the schema of the target model, or returns nil when there is nothing
+// to send.
 func additionalModelRequestFields(options BuildOptions) *kiroproto.AdditionalModelRequestFields {
-	if options.Effort == "" && options.Thinking == nil {
+	if options.Effort == "" && options.Thinking == nil && options.MaxTokens == 0 {
 		return nil
 	}
-	fields := &kiroproto.AdditionalModelRequestFields{Thinking: options.Thinking}
+	fields := &kiroproto.AdditionalModelRequestFields{Thinking: options.Thinking, MaxTokens: options.MaxTokens}
 	switch {
 	case options.Effort == "":
 	case models.IsReasoningModel(options.ModelID):
