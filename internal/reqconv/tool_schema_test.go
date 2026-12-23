@@ -3,9 +3,12 @@ package reqconv
 import (
 	"bytes"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/d-kuro/kirocc/internal/anthropic"
 )
@@ -532,5 +535,91 @@ func TestEnsureObjectRoot_ArrayType_Wraps(t *testing.T) {
 	input := props["input"].(map[string]any)
 	if input["type"] != "array" {
 		t.Fatalf("wrapped schema lost type: %v", input)
+	}
+}
+
+// The names under "properties" are the tool's own parameter names, so one that
+// matches a JSON Schema keyword must not be dropped or rewritten.
+func TestSanitizeJSONSchema_KeywordNamedProperties(t *testing.T) {
+	str := func() map[string]any { return map[string]any{"type": "string"} }
+	props := map[string]any{}
+	for _, name := range []string{"pattern", "format", "default", "not", "const", "required", "anyOf", "properties"} {
+		props[name] = str()
+	}
+	got := SanitizeJSONSchema(map[string]any{
+		"type":       "object",
+		"properties": props,
+		"required":   []any{"pattern"},
+	})
+	want := map[string]any{
+		"type":       "object",
+		"properties": props,
+		"required":   []any{"pattern"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SanitizeJSONSchema() = %v, want %v", got, want)
+	}
+}
+
+// Schemas come from the client, so conversion time must not grow much faster
+// than their size. Each of these took from many seconds to forever.
+func TestSanitizeJSONSchema_LargeSchemas(t *testing.T) {
+	leaf := map[string]any{"type": "string"}
+	nest := func(depth int, wrap func(inner map[string]any) map[string]any) map[string]any {
+		s := leaf
+		for range depth {
+			s = wrap(s)
+		}
+		return s
+	}
+	list := func(n int, item func(i int) map[string]any) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = item(i)
+		}
+		return out
+	}
+	wideProps := map[string]any{}
+	for i := range 20_000 {
+		wideProps[strconv.Itoa(i)] = leaf
+	}
+	wide := map[string]any{"type": "object", "properties": wideProps}
+	shared := nest(4000, func(inner map[string]any) map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{"p": inner}}
+	})
+	tests := []struct {
+		name   string
+		schema map[string]any
+	}{
+		{"nested nullable anyOf", nest(60, func(inner map[string]any) map[string]any {
+			return map[string]any{"anyOf": []any{inner, map[string]any{"type": "null"}}}
+		})},
+		{"nested anyOf with an enum branch", nest(60, func(inner map[string]any) map[string]any {
+			return map[string]any{"anyOf": []any{map[string]any{"enum": []any{"a"}}, inner}}
+		})},
+		{"wide schema under many anyOf levels", map[string]any{"anyOf": []any{nest(5000, func(inner map[string]any) map[string]any {
+			return map[string]any{"anyOf": []any{inner, wide}}
+		}), wide}}},
+		{"anyOf with distinct properties", map[string]any{"anyOf": list(20_000, func(i int) map[string]any {
+			return map[string]any{"type": "object", "properties": map[string]any{strconv.Itoa(i): leaf}}
+		})}},
+		{"allOf with distinct required keys", map[string]any{"allOf": list(20_000, func(i int) map[string]any {
+			return map[string]any{"required": []any{strconv.Itoa(i)}}
+		})}},
+		{"branches sharing a deep property", map[string]any{"anyOf": []any{shared, shared}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				SanitizeJSONSchema(tt.schema)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("conversion did not finish within 5s")
+			}
+		})
 	}
 }

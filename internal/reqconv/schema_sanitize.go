@@ -41,9 +41,18 @@ var unsupportedKeywords = map[string]struct{}{
 	"not":                   {},
 }
 
+// maxSchemaDepth is how many schemas may nest before the rest is replaced by an
+// empty schema, which accepts any value. Merging copies a schema's properties
+// once per level, so this also keeps the cost proportional to the schema's size.
+const maxSchemaDepth = 64
+
 // SanitizeJSONSchema recursively removes fields that Kiro API rejects.
 func SanitizeJSONSchema(schema map[string]any) map[string]any {
-	if schema == nil {
+	return sanitizeSchema(schema, 0)
+}
+
+func sanitizeSchema(schema map[string]any, depth int) map[string]any {
+	if schema == nil || depth == maxSchemaDepth {
 		return map[string]any{}
 	}
 
@@ -62,62 +71,87 @@ func SanitizeJSONSchema(schema map[string]any) map[string]any {
 				continue
 			}
 			result[key] = value
+		case "properties":
+			props, ok := value.(map[string]any)
+			if !ok {
+				result[key] = value
+				continue
+			}
+			// The keys are parameter names, not JSON Schema keywords.
+			sanitized := make(map[string]any, len(props))
+			for name, def := range props {
+				sanitized[name] = sanitizeValue(def, depth+1)
+			}
+			result[key] = sanitized
 		case "anyOf", "oneOf", "allOf":
 			// Handled in second pass.
 		default:
-			switch v := value.(type) {
-			case map[string]any:
-				result[key] = SanitizeJSONSchema(v)
-			case []any:
-				sanitized := make([]any, len(v))
-				for i, item := range v {
-					if m, ok := item.(map[string]any); ok {
-						sanitized[i] = SanitizeJSONSchema(m)
-					} else {
-						sanitized[i] = item
-					}
-				}
-				result[key] = sanitized
-			default:
-				result[key] = value
+			if arr, ok := value.([]any); ok {
+				result[key] = sanitizeValues(arr, depth+1)
+			} else {
+				result[key] = sanitizeValue(value, depth+1)
 			}
 		}
 	}
 
 	// Second pass: apply combinators last so they deterministically override.
-	for key, value := range schema {
-		switch key {
-		case "anyOf", "oneOf":
-			if arr, ok := value.([]any); ok && len(arr) > 0 {
-				if merged := flattenEnumBranches(arr); merged != nil {
-					maps.Copy(result, merged)
-				} else if nonNull := dropNullBranches(arr); len(nonNull) == 1 {
-					if m, ok := nonNull[0].(map[string]any); ok {
-						maps.Copy(result, SanitizeJSONSchema(m))
-					}
-				} else if merged := mergeBranches(nonNull); merged != nil {
-					// Keep every branch instead of silently using the first one. A widened
-					// (untyped) merge must also drop a sibling "type", or it would re-narrow the schema.
-					if _, typed := merged["type"]; !typed {
-						delete(result, "type")
-					}
-					maps.Copy(result, merged)
-				}
+	// Every branch is sanitized once, here; merging works on the results.
+	for _, key := range []string{"anyOf", "oneOf"} {
+		arr, _ := schema[key].([]any)
+		if len(arr) == 0 {
+			continue
+		}
+		branches := sanitizeValues(arr, depth+1)
+		if merged := flattenEnumBranches(branches); merged != nil {
+			maps.Copy(result, merged)
+			continue
+		}
+		nonNull := dropNullBranches(branches)
+		if len(nonNull) == 1 {
+			if m, ok := nonNull[0].(map[string]any); ok {
+				maps.Copy(result, m)
 			}
-		case "allOf":
-			if arr, ok := value.([]any); ok {
-				for _, item := range arr {
-					if m, ok := item.(map[string]any); ok {
-						// Deep-merge properties/required instead of letting a later
-						// branch's "properties" replace an earlier one wholesale.
-						mergeObjectInto(result, SanitizeJSONSchema(m), true)
-					}
-				}
+		} else if merged := mergeBranches(nonNull); merged != nil {
+			// Keep every branch instead of silently using the first one. A widened
+			// (untyped) merge must also drop a sibling "type", or it would re-narrow the schema.
+			if _, typed := merged["type"]; !typed {
+				delete(result, "type")
 			}
+			maps.Copy(result, merged)
+		}
+	}
+	if arr, ok := schema["allOf"].([]any); ok {
+		required := []any{result["required"]}
+		for _, branch := range sanitizeValues(arr, depth+1) {
+			if m, ok := branch.(map[string]any); ok {
+				// Deep-merge properties/required instead of letting a later
+				// branch's "properties" replace an earlier one wholesale.
+				mergeObjectInto(result, m)
+				required = append(required, m["required"])
+			}
+		}
+		if union := unionRequired(required); len(union) > 0 {
+			result["required"] = union
 		}
 	}
 
 	return result
+}
+
+// sanitizeValue sanitizes value if it is a schema and returns it as is otherwise.
+func sanitizeValue(value any, depth int) any {
+	if m, ok := value.(map[string]any); ok {
+		return sanitizeSchema(m, depth)
+	}
+	return value
+}
+
+func sanitizeValues(values []any, depth int) []any {
+	sanitized := make([]any, len(values))
+	for i, v := range values {
+		sanitized[i] = sanitizeValue(v, depth)
+	}
+	return sanitized
 }
 
 // EnsureObjectRoot wraps a sanitized schema in an object envelope if its root
@@ -167,10 +201,7 @@ func dropNullBranches(branches []any) []any {
 	return result
 }
 
-// flattenEnumBranches merges anyOf/oneOf branches when all branches have enum values.
-// Each branch is sanitized exactly once and the sanitized result is reused for
-// enum/type extraction, avoiding the double SanitizeJSONSchema call that the
-// previous combinator pass performed per branch.
+// flattenEnumBranches merges sanitized anyOf/oneOf branches when all branches have enum values.
 // Returns a merged schema with combined enum, or nil if not all branches are enum-based.
 func flattenEnumBranches(branches []any) map[string]any {
 	if len(branches) == 0 {
@@ -184,17 +215,12 @@ func flattenEnumBranches(branches []any) map[string]any {
 		if !ok {
 			return nil
 		}
-		sanitized := SanitizeJSONSchema(m)
-		enumVal, hasEnum := sanitized["enum"]
-		if !hasEnum {
-			return nil
-		}
-		arr, ok := enumVal.([]any)
+		arr, ok := m["enum"].([]any)
 		if !ok {
 			return nil
 		}
 		allEnums = append(allEnums, arr...)
-		if t, ok := sanitized["type"].(string); ok {
+		if t, ok := m["type"].(string); ok {
 			if typ == "" {
 				typ = t
 			} else if typ != t {
@@ -211,7 +237,7 @@ func flattenEnumBranches(branches []any) map[string]any {
 	return merged
 }
 
-// mergeBranches approximates alternatives without retaining only the first branch.
+// mergeBranches approximates sanitized alternatives without retaining only the first branch.
 // Objects union their properties and intersect required keys; shared properties are
 // merged recursively. A shared primitive type is retained, while mixed types are
 // widened and described for the model. This necessarily loses union constraints.
@@ -222,7 +248,7 @@ func mergeBranches(branches []any) map[string]any {
 		if !ok {
 			return nil
 		}
-		sanitized = append(sanitized, SanitizeJSONSchema(m))
+		sanitized = append(sanitized, m)
 	}
 	if len(sanitized) == 0 {
 		return nil
@@ -242,32 +268,29 @@ func mergeBranches(branches []any) map[string]any {
 		}
 		result := map[string]any{}
 		if only == "object" {
-			for i, s := range sanitized {
-				mergeObjectInto(result, s, i == 0)
+			defs := map[string][]any{}
+			for _, s := range sanitized {
+				mergeObjectInto(result, s)
+				if props, ok := s["properties"].(map[string]any); ok {
+					for name, def := range props {
+						defs[name] = append(defs[name], def)
+					}
+				}
 			}
 			// A property defined by several branches (a discriminator such as kind: fast | full) must
 			// accept every branch's value; keeping the first branch's definition would re-introduce the
 			// exact truncation this merge exists to remove.
 			if props, ok := result["properties"].(map[string]any); ok {
-				for name := range props {
-					var defs []any
-					for _, s := range sanitized {
-						if sp, ok := s["properties"].(map[string]any); ok {
-							if d, ok := sp[name]; ok {
-								defs = append(defs, d)
-							}
-						}
-					}
-					if len(defs) > 1 {
-						props[name] = mergePropertyDefs(defs)
+				for name, d := range defs {
+					if len(d) > 1 {
+						props[name] = mergePropertyDefs(d)
 					}
 				}
 			}
 			// Keep only keys every branch requires: a key required by one branch alone would make
 			// the other branches' valid inputs fail.
-			result["required"] = intersectRequired(sanitized)
-			if req, ok := result["required"].([]any); !ok || len(req) == 0 {
-				delete(result, "required")
+			if req := intersectRequired(sanitized); len(req) > 0 {
+				result["required"] = req
 			}
 			result["type"] = "object"
 			return result
@@ -333,8 +356,8 @@ func mergePropertyDefs(defs []any) any {
 }
 
 // mergeObjectInto merges src into dst: properties are unioned (existing keys kept), other keys are
-// copied when absent. When unionRequired is true, required lists are unioned (allOf semantics).
-func mergeObjectInto(dst, src map[string]any, unionRequired bool) {
+// copied when absent. It leaves "required" to the caller, since allOf unions it and anyOf intersects it.
+func mergeObjectInto(dst, src map[string]any) {
 	for k, v := range src {
 		switch k {
 		case "properties":
@@ -351,30 +374,28 @@ func mergeObjectInto(dst, src map[string]any, unionRequired bool) {
 			}
 			dst["properties"] = props
 		case "required":
-			if !unionRequired {
-				continue
-			}
-			seen := map[string]bool{}
-			var out []any
-			for _, list := range []any{dst["required"], v} {
-				if arr, ok := list.([]any); ok {
-					for _, r := range arr {
-						if s, ok := r.(string); ok && !seen[s] {
-							seen[s] = true
-							out = append(out, s)
-						}
-					}
-				}
-			}
-			if len(out) > 0 {
-				dst["required"] = out
-			}
 		default:
 			if _, exists := dst[k]; !exists {
 				dst[k] = v
 			}
 		}
 	}
+}
+
+// unionRequired returns the distinct strings of all lists, in order.
+func unionRequired(lists []any) []any {
+	seen := map[string]bool{}
+	var out []any
+	for _, list := range lists {
+		arr, _ := list.([]any)
+		for _, r := range arr {
+			if s, ok := r.(string); ok && !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 func intersectRequired(schemas []map[string]any) []any {
