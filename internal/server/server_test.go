@@ -310,6 +310,51 @@ func TestCORSHeaders(t *testing.T) {
 	}
 }
 
+// Without an API key, a page on any site could use the proxy through the
+// visitor's browser. Browsers always send Origin on a cross-origin POST.
+func TestCrossOriginRequests(t *testing.T) {
+	const body = `{"model":"claude-sonnet-4-6","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
+	tests := []struct {
+		name   string
+		apiKey string
+		origin string
+		want   int
+	}{
+		{"no origin", "", "", http.StatusOK},
+		{"localhost origin", "", "http://localhost:3000", http.StatusOK},
+		{"other site", "", "https://example.com", http.StatusForbidden},
+		{"opaque origin", "", "null", http.StatusForbidden},
+		{"other site with API key", "secret", "https://example.com", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newTestServer(t, tt.apiKey, nil)
+			defer srv.Close()
+
+			req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/messages", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A page can send this type without a CORS preflight.
+			req.Header.Set("Content-Type", "text/plain")
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			if tt.apiKey != "" {
+				req.Header.Set("Authorization", "Bearer "+tt.apiKey)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != tt.want {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tt.want)
+			}
+		})
+	}
+}
+
 func TestPostMessages_InvalidJSON(t *testing.T) {
 	srv := newTestServer(t, "", nil)
 	defer srv.Close()
