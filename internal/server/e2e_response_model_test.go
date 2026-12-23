@@ -91,6 +91,12 @@ func TestE2E_ResponseModel_NonStreaming(t *testing.T) {
 			wantUpstream: "claude-fable-5.1",
 		},
 		{
+			name:         "fable-5-2 always-1M gets [1m] suffix in response",
+			requestModel: "claude-fable-5-2",
+			wantResponse: "claude-fable-5-2[1m]",
+			wantUpstream: "claude-fable-5.2",
+		},
+		{
 			name:         "opus-5-5 always-1M gets [1m] suffix in response",
 			requestModel: "claude-opus-5-5",
 			wantResponse: "claude-opus-5-5[1m]",
@@ -103,10 +109,22 @@ func TestE2E_ResponseModel_NonStreaming(t *testing.T) {
 			wantUpstream: "claude-sonnet-5.5",
 		},
 		{
+			name:         "haiku-5-5 always-1M gets [1m] suffix in response",
+			requestModel: "claude-haiku-5-5",
+			wantResponse: "claude-haiku-5-5[1m]",
+			wantUpstream: "claude-haiku-5.5",
+		},
+		{
 			name:         "fable-5-1[1m] exact-match preserved verbatim",
 			requestModel: "claude-fable-5-1[1m]",
 			wantResponse: "claude-fable-5-1[1m]",
 			wantUpstream: "claude-fable-5.1",
+		},
+		{
+			name:         "fable-5-2[1m] exact-match preserved verbatim",
+			requestModel: "claude-fable-5-2[1m]",
+			wantResponse: "claude-fable-5-2[1m]",
+			wantUpstream: "claude-fable-5.2",
 		},
 		{
 			name:         "opus-5-5[1m] exact-match preserved verbatim",
@@ -241,6 +259,11 @@ func TestE2E_ResponseModel_Streaming(t *testing.T) {
 			name:         "fable-5-1 always-1M gets [1m] suffix in message_start",
 			requestModel: "claude-fable-5-1",
 			wantResponse: "claude-fable-5-1[1m]",
+		},
+		{
+			name:         "fable-5-2 always-1M gets [1m] suffix in message_start",
+			requestModel: "claude-fable-5-2",
+			wantResponse: "claude-fable-5-2[1m]",
 		},
 		{
 			name:         "opus-5-5 always-1M gets [1m] suffix in message_start",
