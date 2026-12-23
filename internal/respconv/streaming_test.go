@@ -825,3 +825,118 @@ func TestSSEWriter_WriteDelta_InvalidUTF8(t *testing.T) {
 		t.Errorf("text = %q, want %q", got, "next")
 	}
 }
+
+// Text held back for a partial <thinking> tag or stop sequence precedes the
+// tool call that follows it, so it must be written before the tool_use block.
+func TestSSEWriter_ToolUse_FlushesHeldText(t *testing.T) {
+	stop := []string{"</output>"}
+	text := func(s string) kiroproto.Event {
+		return kiroproto.Event{Type: kiroproto.EventAssistantResponse, Content: s}
+	}
+	blob := kiroproto.Event{Type: kiroproto.EventReasoningContent, RedactedContent: "blob"}
+	tool := kiroproto.Event{Type: kiroproto.EventToolUse, ToolStop: true, ToolUseID: "toolu_1", ToolName: "read", ToolInput: `{"path":"/tmp/some/long/path"}`}
+	tests := []struct {
+		name       string
+		stop       []string
+		maxTokens  int
+		events     []kiroproto.Event
+		wantText   string
+		wantBlocks []string
+		wantStop   string
+	}{
+		{
+			name:       "stop sequence prefix",
+			stop:       stop,
+			events:     []kiroproto.Event{text("Reading the file now."), tool},
+			wantText:   "Reading the file now.",
+			wantBlocks: []string{"text", "tool_use"},
+			wantStop:   "tool_use",
+		},
+		{
+			name:       "whole text held",
+			events:     []kiroproto.Event{text("<"), tool},
+			wantText:   "<",
+			wantBlocks: []string{"text", "tool_use"},
+			wantStop:   "tool_use",
+		},
+		{
+			name:       "partial closing thinking tag",
+			events:     []kiroproto.Event{text("<thinking>plan</thi"), tool},
+			wantBlocks: []string{"thinking", "tool_use"},
+			wantStop:   "tool_use",
+		},
+		{
+			name:       "redacted blob before the held text",
+			stop:       stop,
+			events:     []kiroproto.Event{blob, text("now."), tool},
+			wantText:   "now.",
+			wantBlocks: []string{"redacted_thinking", "text", "tool_use"},
+			wantStop:   "tool_use",
+		},
+		{
+			name:       "redacted blob after the held text",
+			stop:       stop,
+			events:     []kiroproto.Event{text("Reading the file now."), blob, tool},
+			wantText:   "Reading the file now.",
+			wantBlocks: []string{"text", "redacted_thinking", "tool_use"},
+			wantStop:   "tool_use",
+		},
+		{
+			name:       "text after the tool call",
+			stop:       stop,
+			events:     []kiroproto.Event{text("Reading the file now."), tool, text("Done.")},
+			wantText:   "Reading the file now.Done.",
+			wantBlocks: []string{"text", "tool_use", "text"},
+			wantStop:   "tool_use",
+		},
+		{
+			name:       "tool input exceeds max_tokens",
+			stop:       stop,
+			maxTokens:  6,
+			events:     []kiroproto.Event{text("Reading the file now."), tool},
+			wantText:   "Reading the file now.",
+			wantBlocks: []string{"text", "tool_use"},
+			wantStop:   "max_tokens",
+		},
+		{
+			name:       "held text exceeds max_tokens",
+			stop:       stop,
+			maxTokens:  5,
+			events:     []kiroproto.Event{text("Reading the file now."), tool},
+			wantText:   "Reading the file now",
+			wantBlocks: []string{"text"},
+			wantStop:   "max_tokens",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			sw := NewSSEWriter(t.Context(), w, "claude-sonnet-4.6", 200000, tt.stop, tt.maxTokens, 0)
+			stopped := false
+			for _, e := range tt.events {
+				if stopped = sw.HandleEvent(e); stopped {
+					break
+				}
+			}
+			if !stopped {
+				if err := sw.Finish(); err != nil {
+					t.Fatalf("Finish: %v", err)
+				}
+			}
+
+			body := w.Body.String()
+			if got := concatTextDeltas(t, body); got != tt.wantText {
+				t.Errorf("text = %q, want %q", got, tt.wantText)
+			}
+			blocks, indices := sseBlockOrder(t, body)
+			if !slices.Equal(blocks, tt.wantBlocks) {
+				t.Errorf("blocks = %v, want %v", blocks, tt.wantBlocks)
+			}
+			if want := `"stop_reason":"` + tt.wantStop + `"`; !strings.Contains(body, want) {
+				t.Errorf("body lacks %s:\n%s", want, body)
+			}
+			assertContiguousIndices(t, indices)
+			assertBlocksClosed(t, body)
+		})
+	}
+}

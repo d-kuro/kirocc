@@ -125,6 +125,15 @@ func (a *responseAccumulator) processToolUseEvent(e kiroproto.Event, d *EventDel
 		d.ToolInput = e.ToolInput
 		return
 	}
+	// Text held by the tag/stop parser precedes this call. Release it before
+	// the tool input is counted, or a call that exceeds max_tokens drops it.
+	d.TextDelta, d.ThinkingDelta = a.FinalizeStream()
+	if a.LocalStop {
+		d.StopSignal = true
+		d.StopReason = a.StopReason
+		d.StopSequence = a.StopSequence
+		return
+	}
 	a.HasToolUse = true
 	tc := ToolCall{
 		ID:    e.ToolUseID,

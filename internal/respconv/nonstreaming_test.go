@@ -278,3 +278,24 @@ func TestNonStreamingAccumulator_InvalidState(t *testing.T) {
 		t.Fatal("expected IsError = true")
 	}
 }
+
+// A tool call that exceeds max_tokens must not discard the text held back for
+// a stop sequence before it.
+func TestBuildNonStreamingResponse_HeldTextBeforeMaxTokensTool(t *testing.T) {
+	events := []kiroproto.Event{
+		{Type: kiroproto.EventAssistantResponse, Content: "Reading the file now."},
+		{Type: kiroproto.EventToolUse, ToolStop: true, ToolUseID: "toolu_1", ToolName: "read", ToolInput: `{"path":"/tmp/some/long/path"}`},
+	}
+	resp, _ := BuildNonStreamingResponse(events, "claude-sonnet-4.6", 200000, []string{"</output>"}, 6, 0)
+
+	if got := resp["stop_reason"]; got != StopReasonMaxTokens {
+		t.Errorf("stop_reason = %v, want %s", got, StopReasonMaxTokens)
+	}
+	content := resp["content"].([]any)
+	if len(content) != 2 {
+		t.Fatalf("content = %v, want text and tool_use", content)
+	}
+	if got := content[0].(map[string]any)["text"]; got != "Reading the file now." {
+		t.Errorf("text = %q, want the whole sentence", got)
+	}
+}
