@@ -22,10 +22,15 @@ func traceMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// authMiddleware enforces API key authentication when configured.
+// authMiddleware enforces API key authentication when configured. Without a
+// key, it rejects requests that a browser sends for a page on another site.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.apiKey == "" {
+			if origin := r.Header.Get("Origin"); origin != "" && !isLocalhostOrigin(origin) {
+				httpx.WriteError(w, http.StatusForbidden, httpx.ErrTypePermission, "requests from this origin need an API key; start kirocc with -api-key to allow them")
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
