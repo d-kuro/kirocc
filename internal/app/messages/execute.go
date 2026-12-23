@@ -35,7 +35,7 @@ func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, sess
 	apiResp, err := s.client.GenerateAssistantResponse(ctx, inv.creds.AccessToken, inv.payload, inv.creds.Region)
 	if err != nil {
 		logUpstreamError(ctx, short, err)
-		final := upstreamCallError(err, inv.req.Model)
+		final := upstreamCallError(err, inv.req.Model, inv.payload)
 		if session != nil {
 			_ = session.WriteFinalError(final, nil)
 		} else {
@@ -49,11 +49,12 @@ func (s *Service) callAndHandle(ctx context.Context, w http.ResponseWriter, sess
 		capture.setResponseHeaders(apiResp.Header)
 	}
 
+	maxTokens := localMaxTokens(inv.model, inv.req.MaxTokens)
 	var reason string
 	if inv.req.Stream {
-		reason = s.handleStreamingResponse(ctx, session, apiResp, inv.model, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, inv.req.MaxTokens, apiResp.PromptTokens, capture, inv.toolNameMap)
+		reason = s.handleStreamingResponse(ctx, session, apiResp, inv.model, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, maxTokens, apiResp.PromptTokens, capture, inv.toolNameMap)
 	} else {
-		reason = s.handleNonStreamingResponse(ctx, w, apiResp, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, inv.req.MaxTokens, apiResp.PromptTokens, capture, inv.toolNameMap)
+		reason = s.handleNonStreamingResponse(ctx, w, apiResp, inv.responseModel, inv.contextWindowSize, inv.req.StopSequences, maxTokens, apiResp.PromptTokens, capture, inv.toolNameMap)
 	}
 	if reason == retryReasonEmptyVisibleEndTurn {
 		capture.logCapture(ctx, reason)

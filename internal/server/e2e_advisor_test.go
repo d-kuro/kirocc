@@ -114,6 +114,69 @@ func TestE2E_Advisor_NonStreaming(t *testing.T) {
 	}
 }
 
+// max_tokens of the tool definition limits the advisor, max_tokens of the request
+// limits the executor.
+func TestE2E_Advisor_MaxTokens(t *testing.T) {
+	advice := strings.Repeat("a", 5000) // about 1250 estimated tokens
+	client := &multiResponseClient{responses: [][]any{
+		advisorCallEvents(),
+		advisorAdviceEvents(advice),
+		textEvents("done"),
+	}}
+	srv := newE2EServerWithClient(t, client)
+	defer srv.Close()
+
+	req := strings.Replace(advisorNonStreamingRequest, `"model":"claude-opus-5"}`, `"model":"claude-opus-5","max_tokens":1100}`, 1)
+	resp := postMessages(t, srv.URL, req)
+	defer func() { _ = resp.Body.Close() }()
+	requireStatus(t, resp, 200)
+	if client.callCount != 3 {
+		t.Fatalf("upstream calls = %d, want 3", client.callCount)
+	}
+
+	for i, want := range []string{`{"max_tokens":1024}`, `{"max_tokens":1100}`, `{"max_tokens":1024}`} {
+		if got := string(mustJSON(client.payloads[i].AdditionalModelRequestFields)); got != want {
+			t.Errorf("call %d: additionalModelRequestFields = %s, want %s", i+1, got, want)
+		}
+	}
+	if got := historyText(client.payloads[2]); !strings.Contains(got, advice) {
+		t.Error("advice within the limit Kiro enforces was cut")
+	}
+}
+
+// The executor continues its own reasoning after the advisor answers.
+func TestE2E_Advisor_ThinkingReplayedInNextRound(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			client := &multiResponseClient{responses: [][]any{
+				append([]any{
+					"reasoningContentEvent", mustJSON(map[string]string{"text": "I should ask."}),
+					"reasoningContentEvent", mustJSON(map[string]string{"signature": "sig-1"}),
+				}, advisorCallEvents()...),
+				advisorAdviceEvents("advice"),
+				textEvents("done"),
+			}}
+			srv := newE2EServerWithClient(t, client)
+			defer srv.Close()
+
+			req := strings.Replace(advisorNonStreamingRequest, `"max_tokens":1024`, fmt.Sprintf(`"max_tokens":1024,"stream":%t`, stream), 1)
+			resp := postMessages(t, srv.URL, req)
+			defer func() { _ = resp.Body.Close() }()
+			requireStatus(t, resp, 200)
+			_, _ = io.Copy(io.Discard, resp.Body)
+
+			if client.callCount != 3 {
+				t.Fatalf("upstream calls = %d, want 3", client.callCount)
+			}
+			history := client.payloads[2].ConversationState.History
+			got := string(mustJSON(history[len(history)-1].AssistantResponseMessage.ReasoningContent))
+			if want := `{"reasoningText":{"text":"I should ask.","signature":"sig-1"}}`; got != want {
+				t.Errorf("reasoningContent = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // An unresolvable advisor model must yield advisor_tool_result_error with
 // model_not_found — never an HTTP error, and no advisor upstream call.
 func TestE2E_Advisor_ModelNotFound(t *testing.T) {

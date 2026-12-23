@@ -39,6 +39,8 @@ type Model struct {
 	// ThinkingTypes lists accepted thinking.type values. Empty when the model
 	// does not advertise a thinking schema.
 	ThinkingTypes []string
+	// MaxTokens reports whether the model advertises a max_tokens field.
+	MaxTokens bool
 }
 
 // Request carries the credential and routing inputs for a catalog fetch.
@@ -93,6 +95,9 @@ func (c *Client) endpointURL(region string) string {
 //
 //	additionalModelRequestFieldsSchema.properties.output_config.properties.effort.enum
 //	additionalModelRequestFieldsSchema.properties.thinking.properties.type.enum
+//
+// max_tokens needs no value from its schema: its presence there means the model
+// accepts the field.
 type listResponse struct {
 	Models []struct {
 		ModelID     string `json:"modelId"`
@@ -116,6 +121,7 @@ type listResponse struct {
 						} `json:"type"`
 					} `json:"properties"`
 				} `json:"thinking"`
+				MaxTokens *struct{} `json:"max_tokens"`
 			} `json:"properties"`
 		} `json:"additionalModelRequestFieldsSchema"`
 	} `json:"models"`
@@ -181,6 +187,7 @@ func (c *Client) List(ctx context.Context, r Request) ([]Model, error) {
 			MaxOutputTokens: m.TokenLimits.MaxOutputTokens,
 			EffortEnum:      m.Schema.Properties.OutputConfig.Properties.Effort.Enum,
 			ThinkingTypes:   m.Schema.Properties.Thinking.Properties.Type.Enum,
+			MaxTokens:       m.Schema.Properties.MaxTokens != nil,
 		})
 	}
 	return out, nil

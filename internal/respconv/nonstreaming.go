@@ -93,9 +93,9 @@ func (n *NonStreamingAccumulator) ThinkingLen() int {
 	return n.acc.ThinkingBuf.Len()
 }
 
-// RedactedContents returns the redacted reasoning blobs accumulated so far.
-func (n *NonStreamingAccumulator) RedactedContents() []string {
-	return n.acc.RedactedContents
+// ReasoningBlocks: see responseAccumulator.ReasoningBlocks.
+func (n *NonStreamingAccumulator) ReasoningBlocks() []anthropic.ContentBlock {
+	return n.acc.ReasoningBlocks()
 }
 
 // Credits returns the per-response credit consumption from meteringEvent.

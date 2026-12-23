@@ -3,6 +3,7 @@ package tokencount
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -98,7 +99,7 @@ func TestCountPayload_HistoryImagesAndNoMutation(t *testing.T) {
 			},
 			History: []kiroproto.HistoryEntry{
 				{
-					UserInputMessage: &kiroproto.HistoryUserInputMessage{
+					UserInputMessage: &kiroproto.UserInputMessage{
 						Content: "earlier",
 						Images: []kiroproto.Image{
 							{Format: "png", Source: kiroproto.ImageSource{Bytes: b64}},
@@ -124,6 +125,80 @@ func TestCountPayload_HistoryImagesAndNoMutation(t *testing.T) {
 	}
 }
 
+// A PDF counts per page, not by the length of its base64.
+func TestCountPayload_Documents(t *testing.T) {
+	pdf := func(pages int) string {
+		body := "%PDF-1.4\n<</Type/Pages/Count 9>>" + strings.Repeat("<</Type /Page /Parent 2 0 R>>", pages) + strings.Repeat("x", 9000)
+		return base64.StdEncoding.EncodeToString([]byte(body))
+	}
+	count := func(data string, history bool) int {
+		t.Helper()
+		p := &kiroproto.Payload{}
+		documents := []kiroproto.Document{{Name: "document", Format: "pdf", Source: kiroproto.DocumentSource{Bytes: data}}}
+		if history {
+			p.ConversationState.History = []kiroproto.HistoryEntry{{UserInputMessage: &kiroproto.UserInputMessage{Documents: documents}}}
+		} else {
+			p.ConversationState.CurrentMessage.UserInputMessage.Documents = documents
+		}
+		n, err := CountPayload(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if documents[0].Source.Bytes != data {
+			t.Error("CountPayload changed the payload")
+		}
+		return n
+	}
+	for _, history := range []bool{false, true} {
+		base := count("", history)
+		tests := []struct {
+			name string
+			data string
+			want int
+		}{
+			{"three pages", pdf(3), 3 * tokensPerPDFPage},
+			{"more pages than Kiro accepts", pdf(150), maxPDFPages * tokensPerPDFPage},
+			{"pages hidden in compressed objects", pdf(0), tokensPerPDFPage},
+			{"not base64", "***", tokensPerPDFPage},
+		}
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("%s/history=%t", tt.name, history), func(t *testing.T) {
+				if got := count(tt.data, history) - base; got != tt.want {
+					t.Errorf("document tokens = %d, want %d", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+// A signature is opaque base64 that Kiro does not bill as text.
+func TestCountPayload_ExcludesThinkingSignature(t *testing.T) {
+	payload := func(signature string) *kiroproto.Payload {
+		return &kiroproto.Payload{ConversationState: kiroproto.ConversationState{History: []kiroproto.HistoryEntry{
+			{AssistantResponseMessage: &kiroproto.AssistantResponseMessage{
+				Content:          "answer",
+				ReasoningContent: &kiroproto.ReasoningContent{ReasoningText: &kiroproto.ReasoningText{Text: "plan", Signature: signature}},
+			}},
+		}}}
+	}
+	want, err := CountPayload(payload(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := strings.Repeat("Ab3/", 500)
+	signed := payload(signature)
+	got, err := CountPayload(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("count with a signature = %d, want %d", got, want)
+	}
+	if signed.ConversationState.History[0].AssistantResponseMessage.ReasoningContent.ReasoningText.Signature != signature {
+		t.Error("CountPayload changed the payload")
+	}
+}
+
 func TestCountPayload_Nil(t *testing.T) {
 	n, err := CountPayload(nil)
 	if err != nil {
@@ -139,7 +214,7 @@ func TestCountPayload_Nil(t *testing.T) {
 func TestCountPayload_NoBytesLeak(t *testing.T) {
 	marker := strings.Repeat("ZZZZ", 500)
 	p := payloadWithImage(marker)
-	stripped, collected := stripImageBytes(p)
+	stripped, tokens := stripBase64(p)
 	data, err := marshalPayload(stripped)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -147,7 +222,7 @@ func TestCountPayload_NoBytesLeak(t *testing.T) {
 	if bytes.Contains(data, []byte(marker)) {
 		t.Fatal("image bytes leaked into the counted payload")
 	}
-	if len(collected) != 1 || collected[0] != marker {
-		t.Fatalf("expected the original bytes collected, got %v", collected)
+	if tokens != fallbackImageTokens {
+		t.Fatalf("tokens = %d, want the estimate %d for the image", tokens, fallbackImageTokens)
 	}
 }

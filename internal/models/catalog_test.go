@@ -209,6 +209,40 @@ func TestSetCatalog_ThinkingFallback(t *testing.T) {
 	}
 }
 
+func TestResolveMaxTokens(t *testing.T) {
+	resetCatalog(t)
+	SetCatalog([]CatalogModel{
+		{ID: "claude-opus-9", MaxTokens: true},
+		{ID: "claude-plain-1"},
+	})
+
+	tests := []struct {
+		name      string
+		kiroModel string
+		requested int
+		want      int
+	}{
+		{"built-in", "claude-sonnet-5", 32000, 32000},
+		{"built-in 1M SKU", "claude-opus-4.6-1m", 32000, 32000},
+		{"Kiro's minimum", "claude-sonnet-5", 1024, 1024},
+		{"below Kiro's minimum", "claude-sonnet-5", 100, 1024},
+		{"not requested", "claude-sonnet-5", 0, 0},
+		{"built-in without the field", "claude-haiku-4.5", 32000, 0},
+		{"gpt", "gpt-5.6-sol", 32000, 0},
+		{"auto", "auto", 32000, 0},
+		{"discovered", "claude-opus-9", 32000, 32000},
+		{"discovered without the field", "claude-plain-1", 32000, 0},
+		{"model absent from catalog", "claude-absent", 32000, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ResolveMaxTokens(tt.kiroModel, tt.requested); got != tt.want {
+				t.Errorf("ResolveMaxTokens(%q, %d) = %d, want %d", tt.kiroModel, tt.requested, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSetCatalog_ListModelsIncludesDiscovered(t *testing.T) {
 	resetCatalog(t)
 	t.Setenv("KIROCC_MODEL_MAPPINGS", "")

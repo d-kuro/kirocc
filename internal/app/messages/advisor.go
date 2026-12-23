@@ -8,6 +8,7 @@ import (
 	"github.com/d-kuro/kirocc/internal/anthropic"
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 	"github.com/d-kuro/kirocc/internal/logging"
+	"github.com/d-kuro/kirocc/internal/models"
 	"github.com/d-kuro/kirocc/internal/reqconv"
 	"github.com/d-kuro/kirocc/internal/respconv"
 )
@@ -98,10 +99,9 @@ func (o *serverToolOrchestrator) runAdvisorSubcall(ctx context.Context, short st
 	defer func() { _ = apiResp.Body.Close() }()
 
 	// The advisor has no tools, so the response is thinking + text only.
-	// MaxTokens from the tool definition is enforced by the accumulator budget,
-	// which yields a genuine max_tokens stop reason when hit. PromptTokens is
-	// the pre-counted input fallback for when upstream omits tokenUsage.
-	acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, nil, o.advCtx.MaxTokens, apiResp.PromptTokens)
+	// PromptTokens is the pre-counted input fallback for when upstream omits
+	// tokenUsage.
+	acc := respconv.NewNonStreamingAccumulator(o.contextWindowSize, nil, localMaxTokens(o.advCtx.KiroModel, o.advCtx.MaxTokens), apiResp.PromptTokens)
 	var hasError bool
 	err = kiroproto.ParseStream(ctx, apiResp.Body, func(e kiroproto.Event) bool {
 		if d := acc.ProcessEvent(e); d.IsError {
@@ -127,7 +127,7 @@ func (o *serverToolOrchestrator) runAdvisorSubcall(ctx context.Context, short st
 			"attempt", attempt+1,
 			"stop_reason", stopReason,
 			"thinking_len", acc.ThinkingLen(),
-			"redacted_blobs", len(acc.RedactedContents()),
+			"reasoning_blocks", len(acc.ReasoningBlocks()),
 			"output_tokens", stats.OutputTokens,
 		)
 		return advisorOutcome{
@@ -234,6 +234,7 @@ func (o *serverToolOrchestrator) buildAdvisorPayload(msgs []anthropic.Message) (
 	opts := reqconv.BuildOptions{
 		ProfileARN: o.buildOpts.ProfileARN,
 		ModelID:    o.advCtx.KiroModel,
+		MaxTokens:  models.ResolveMaxTokens(o.advCtx.KiroModel, o.advCtx.MaxTokens),
 	}
 	payload, _, err := reqconv.BuildPayload(&subReq, opts)
 	return payload, err
@@ -243,7 +244,7 @@ func (o *serverToolOrchestrator) buildAdvisorPayload(msgs []anthropic.Message) (
 // The result text matches what reqconv.ServerToolResultText produces when the
 // same round is replayed from client-supplied history, so the executor sees an
 // identical rendering either way.
-func (o *serverToolOrchestrator) appendAdvisorMessages(msgs []anthropic.Message, srvToolUseID string, outcome advisorOutcome, redacted []string) []anthropic.Message {
+func (o *serverToolOrchestrator) appendAdvisorMessages(msgs []anthropic.Message, srvToolUseID string, outcome advisorOutcome, reasoning []anthropic.ContentBlock) []anthropic.Message {
 	var resultText string
 	var isError bool
 	if outcome.errorCode != "" {
@@ -257,5 +258,5 @@ func (o *serverToolOrchestrator) appendAdvisorMessages(msgs []anthropic.Message,
 	} else {
 		resultText = outcome.text
 	}
-	return appendServerToolRound(msgs, srvToolUseID, advisor.KiroToolName, map[string]any{}, resultText, isError, redacted)
+	return appendServerToolRound(msgs, srvToolUseID, advisor.KiroToolName, map[string]any{}, resultText, isError, reasoning)
 }

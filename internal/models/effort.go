@@ -42,6 +42,8 @@ type modelCapability struct {
 	// thinking lists the accepted thinking.type values. Empty means the model
 	// has no thinking field.
 	thinking []string
+	// maxTokens reports whether the model has a max_tokens field.
+	maxTokens bool
 }
 
 var (
@@ -59,20 +61,20 @@ var (
 // from this table support neither, unless the discovered catalog lists them.
 var modelCapabilities = map[string]modelCapability{
 	// 5-value enum (includes xhigh).
-	"claude-opus-5":     {levels: fullEffortLevels, thinking: optionalThinking},
-	"claude-opus-4.8":   {levels: fullEffortLevels, thinking: optionalThinking},
-	"claude-opus-4.7":   {levels: fullEffortLevels, thinking: optionalThinking},
-	"claude-fable-5.1":  {levels: fullEffortLevels, thinking: alwaysThinking},
-	"claude-fable-5.2":  {levels: fullEffortLevels, thinking: alwaysThinking},
-	"claude-opus-5.5":   {levels: fullEffortLevels, thinking: alwaysThinking},
-	"claude-sonnet-5.5": {levels: fullEffortLevels, thinking: alwaysThinking},
-	"claude-haiku-5.5":  {levels: fullEffortLevels, thinking: optionalThinking},
-	"claude-sonnet-5":   {levels: fullEffortLevels, thinking: optionalThinking},
+	"claude-opus-5":     {levels: fullEffortLevels, thinking: optionalThinking, maxTokens: true},
+	"claude-opus-4.8":   {levels: fullEffortLevels, thinking: optionalThinking, maxTokens: true},
+	"claude-opus-4.7":   {levels: fullEffortLevels, thinking: optionalThinking, maxTokens: true},
+	"claude-fable-5.1":  {levels: fullEffortLevels, thinking: alwaysThinking, maxTokens: true},
+	"claude-fable-5.2":  {levels: fullEffortLevels, thinking: alwaysThinking, maxTokens: true},
+	"claude-opus-5.5":   {levels: fullEffortLevels, thinking: alwaysThinking, maxTokens: true},
+	"claude-sonnet-5.5": {levels: fullEffortLevels, thinking: alwaysThinking, maxTokens: true},
+	"claude-haiku-5.5":  {levels: fullEffortLevels, thinking: optionalThinking, maxTokens: true},
+	"claude-sonnet-5":   {levels: fullEffortLevels, thinking: optionalThinking, maxTokens: true},
 	// 4-value enum (no xhigh).
-	"claude-opus-4.6":      {levels: standardEffortLevels, thinking: optionalThinking},
-	"claude-sonnet-4.6":    {levels: standardEffortLevels, thinking: optionalThinking},
-	"claude-opus-4.6-1m":   {levels: standardEffortLevels, thinking: optionalThinking},
-	"claude-sonnet-4.6-1m": {levels: standardEffortLevels, thinking: optionalThinking},
+	"claude-opus-4.6":      {levels: standardEffortLevels, thinking: optionalThinking, maxTokens: true},
+	"claude-sonnet-4.6":    {levels: standardEffortLevels, thinking: optionalThinking, maxTokens: true},
+	"claude-opus-4.6-1m":   {levels: standardEffortLevels, thinking: optionalThinking, maxTokens: true},
+	"claude-sonnet-4.6-1m": {levels: standardEffortLevels, thinking: optionalThinking, maxTokens: true},
 	// GPT 5.6 family: 6-value enum including none (reasoning.effort schema).
 	"gpt-5.6-sol":   {reasoning: true, levels: reasoningEffortLevels},
 	"gpt-5.6-terra": {reasoning: true, levels: reasoningEffortLevels},
@@ -106,6 +108,20 @@ func capabilityOf(kiroModel string) modelCapability {
 // its thinking.type.
 func SupportsThinking(kiroModel, thinkingType string) bool {
 	return slices.Contains(capabilityOf(kiroModel).thinking, thinkingType)
+}
+
+// minMaxTokens is the smallest max_tokens Kiro accepts; a lower value is a 400.
+const minMaxTokens = 1024
+
+// ResolveMaxTokens returns the max_tokens to send for the given Kiro model, or 0
+// (field omitted) when none was requested or the model answers the field with a
+// 400. A value under Kiro's minimum is raised to it, which still bounds what is
+// generated and billed.
+func ResolveMaxTokens(kiroModel string, requested int) int {
+	if requested <= 0 || !capabilityOf(kiroModel).maxTokens {
+		return 0
+	}
+	return max(requested, minMaxTokens)
 }
 
 // ResolveEffort returns the effort level to send for the given Kiro model.

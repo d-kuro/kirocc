@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	json "encoding/json/v2"
 	"image"
+	"regexp"
+	"slices"
 	"sync"
 
 	// Register decoders so image.DecodeConfig can read dimensions from the
@@ -80,20 +82,29 @@ const fallbackImageTokens = 1600
 // as more than roughly this many tokens.
 const maxImageTokens = 1600
 
-// CountPayload counts the prompt tokens for a Kiro payload while excluding the
-// base64 image bytes from the tiktoken pass. The raw base64 of an image tokenizes
-// into millions of tokens, which does not reflect how the backend meters images,
-// so each image is blanked out and replaced with a dimension-based estimate.
+// tokensPerPDFPage is the estimate for one PDF page. Kiro metered about 1,600
+// (nearly empty page) to 3,250 (dense page) tokens on Claude models.
+const tokensPerPDFPage = 3000
+
+// maxPDFPages is the most pages Kiro accepts in one PDF.
+const maxPDFPages = 100
+
+// CountPayload counts the prompt tokens for a Kiro payload while excluding
+// base64 data from the tiktoken pass. The raw base64 of an image or PDF
+// tokenizes into millions of tokens, which does not reflect how the backend
+// meters it, so each one is blanked out and replaced with an estimate from its
+// dimensions or page count. Thinking signatures are blanked out too: the
+// thinking text beside them is what gets counted.
 //
-// The estimate is ceil(width*height/750) capped at maxImageTokens, matching
-// Anthropic's image token formula; images whose dimensions cannot be read fall
-// back to fallbackImageTokens.
+// The image estimate is ceil(width*height/750) capped at maxImageTokens,
+// matching Anthropic's image token formula; images whose dimensions cannot be
+// read fall back to fallbackImageTokens.
 func CountPayload(p *kiroproto.Payload) (int, error) {
 	if p == nil {
 		return 0, nil
 	}
 
-	stripped, imageBytes := stripImageBytes(p)
+	stripped, mediaTokens := stripBase64(p)
 
 	data, err := marshalPayload(stripped)
 	if err != nil {
@@ -103,10 +114,7 @@ func CountPayload(p *kiroproto.Payload) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, b := range imageBytes {
-		n += estimateImageTokens(b)
-	}
-	return n, nil
+	return n + mediaTokens, nil
 }
 
 // marshalPayload serializes the payload with encoding/json/v2 so the kiroproto
@@ -116,45 +124,58 @@ func marshalPayload(p *kiroproto.Payload) ([]byte, error) {
 	return json.Marshal(p)
 }
 
-// stripImageBytes returns a copy of the payload with every image's base64 bytes
-// cleared, along with the collected original base64 strings in payload order so
-// each can be given a dimension-based estimate. The input payload is not mutated.
-func stripImageBytes(p *kiroproto.Payload) (*kiroproto.Payload, []string) {
+// stripBase64 returns a copy of the payload without the bytes of its images and
+// documents and without its thinking signatures, along with the token estimate
+// for those images and documents. The input payload is not mutated.
+func stripBase64(p *kiroproto.Payload) (*kiroproto.Payload, int) {
 	clone := *p
-	var collected []string
+	tokens := 0
 
-	stripList := func(images []kiroproto.Image) []kiroproto.Image {
-		if len(images) == 0 {
-			return images
+	stripMedia := func(msg *kiroproto.UserInputMessage) {
+		msg.Images = slices.Clone(msg.Images)
+		for i := range msg.Images {
+			tokens += estimateImageTokens(msg.Images[i].Source.Bytes)
+			msg.Images[i].Source.Bytes = ""
 		}
-		out := make([]kiroproto.Image, len(images))
-		for i, img := range images {
-			collected = append(collected, img.Source.Bytes)
-			img.Source.Bytes = ""
-			out[i] = img
+		msg.Documents = slices.Clone(msg.Documents)
+		for i := range msg.Documents {
+			tokens += estimatePDFTokens(msg.Documents[i].Source.Bytes)
+			msg.Documents[i].Source.Bytes = ""
 		}
-		return out
 	}
 
-	cur := clone.ConversationState.CurrentMessage.UserInputMessage
-	cur.Images = stripList(cur.Images)
-	clone.ConversationState.CurrentMessage.UserInputMessage = cur
+	stripMedia(&clone.ConversationState.CurrentMessage.UserInputMessage)
 
-	if len(clone.ConversationState.History) > 0 {
-		history := make([]kiroproto.HistoryEntry, len(clone.ConversationState.History))
-		copy(history, clone.ConversationState.History)
-		for i := range history {
-			if history[i].UserInputMessage == nil || len(history[i].UserInputMessage.Images) == 0 {
-				continue
-			}
-			msg := *history[i].UserInputMessage
-			msg.Images = stripList(msg.Images)
+	history := slices.Clone(clone.ConversationState.History)
+	for i := range history {
+		if user := history[i].UserInputMessage; user != nil {
+			msg := *user
+			stripMedia(&msg)
 			history[i].UserInputMessage = &msg
 		}
-		clone.ConversationState.History = history
+		if arm := history[i].AssistantResponseMessage; arm != nil && arm.ReasoningContent != nil && arm.ReasoningContent.ReasoningText != nil {
+			msg := *arm
+			msg.ReasoningContent = &kiroproto.ReasoningContent{
+				ReasoningText: &kiroproto.ReasoningText{Text: arm.ReasoningContent.ReasoningText.Text},
+			}
+			history[i].AssistantResponseMessage = &msg
+		}
 	}
+	clone.ConversationState.History = history
 
-	return &clone, collected
+	return &clone, tokens
+}
+
+var pdfPageObject = regexp.MustCompile(`/Type\s*/Page\b`)
+
+// estimatePDFTokens approximates the token cost of a base64 PDF by its number of
+// pages. A PDF that keeps its page objects compressed counts as one page.
+func estimatePDFTokens(b64 string) int {
+	if b64 == "" {
+		return 0
+	}
+	raw, _ := base64.StdEncoding.DecodeString(b64)
+	return max(len(pdfPageObject.FindAllIndex(raw, maxPDFPages)), 1) * tokensPerPDFPage
 }
 
 // estimateImageTokens approximates the token cost of a single base64 image using

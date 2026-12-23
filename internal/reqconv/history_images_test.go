@@ -9,7 +9,7 @@ import (
 func imageBlock(data string) anthropic.ContentBlock {
 	return anthropic.ContentBlock{
 		Type:   anthropic.BlockTypeImage,
-		Source: &anthropic.ImageSource{Type: "base64", MediaType: "image/png", Data: data},
+		Source: &anthropic.MediaSource{Type: "base64", MediaType: "image/png", Data: data},
 	}
 }
 

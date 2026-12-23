@@ -22,12 +22,13 @@ type Payload struct {
 }
 
 // AdditionalModelRequestFields carries model-specific request options at the
-// request root (sibling of conversationState/profileArn). OutputConfig and
-// Thinking belong to the Claude family, Reasoning to the GPT 5.6 family; the
-// backend schemas are mutually exclusive per model.
+// request root (sibling of conversationState/profileArn). OutputConfig,
+// Thinking and MaxTokens belong to the Claude family, Reasoning to the GPT 5.6
+// family; the backend schemas are mutually exclusive per model.
 type AdditionalModelRequestFields struct {
 	OutputConfig *OutputConfig    `json:"output_config,omitempty"`
 	Thinking     *ThinkingConfig  `json:"thinking,omitempty"`
+	MaxTokens    int              `json:"max_tokens,omitzero"`
 	Reasoning    *ReasoningConfig `json:"reasoning,omitempty"`
 }
 
@@ -65,13 +66,16 @@ type CurrentMessage struct {
 	UserInputMessage UserInputMessage `json:"userInputMessage"`
 }
 
-// UserInputMessage represents a user's input in the Kiro API.
+// UserInputMessage represents a user's input in the Kiro API, both as the current
+// message and in history. Images and documents of an earlier turn go into every
+// following request, so they stay visible to the model.
 type UserInputMessage struct {
 	Content                 string                   `json:"content"`
 	ModelID                 string                   `json:"modelId,omitempty"`
 	Origin                  string                   `json:"origin,omitempty"`
 	UserInputMessageContext *UserInputMessageContext `json:"userInputMessageContext,omitempty"`
 	Images                  []Image                  `json:"images,omitempty"`
+	Documents               []Document               `json:"documents,omitempty"`
 }
 
 // UserInputMessageContext holds the tools and tool results.
@@ -122,9 +126,22 @@ type ImageSource struct {
 	Bytes string `json:"bytes"`
 }
 
+// Document represents a document in the Kiro API. Kiro wants its name unique in
+// a message.
+type Document struct {
+	Name   string         `json:"name"`
+	Format string         `json:"format"`
+	Source DocumentSource `json:"source,omitzero"`
+}
+
+// DocumentSource holds the base64-encoded document bytes.
+type DocumentSource struct {
+	Bytes string `json:"bytes"`
+}
+
 // HistoryEntry is a union: either userInputMessage or assistantResponseMessage.
 type HistoryEntry struct {
-	UserInputMessage         *HistoryUserInputMessage  `json:"userInputMessage,omitempty"`
+	UserInputMessage         *UserInputMessage         `json:"userInputMessage,omitempty"`
 	AssistantResponseMessage *AssistantResponseMessage `json:"assistantResponseMessage,omitempty"`
 }
 
@@ -136,20 +153,8 @@ func (he HistoryEntry) MarshalJSONTo(enc *jsontext.Encoder) error {
 		}{AssistantResponseMessage: he.AssistantResponseMessage})
 	}
 	return json.MarshalEncode(enc, struct {
-		UserInputMessage *HistoryUserInputMessage `json:"userInputMessage"`
+		UserInputMessage *UserInputMessage `json:"userInputMessage"`
 	}{UserInputMessage: he.UserInputMessage})
-}
-
-// HistoryUserInputMessage is a user message within history. It carries the same
-// fields as UserInputMessage, images included: history entries are the same
-// userInputMessage shape, so an image sent in an earlier turn stays visible to
-// the model on every following request.
-type HistoryUserInputMessage struct {
-	Content                 string                   `json:"content"`
-	ModelID                 string                   `json:"modelId,omitempty"`
-	Origin                  string                   `json:"origin,omitempty"`
-	UserInputMessageContext *UserInputMessageContext `json:"userInputMessageContext,omitempty"`
-	Images                  []Image                  `json:"images,omitempty"`
 }
 
 // AssistantResponseMessage is an assistant message within history.
@@ -163,10 +168,20 @@ type AssistantResponseMessage struct {
 	ReasoningContent *ReasoningContent `json:"reasoningContent,omitempty"`
 }
 
-// ReasoningContent carries the opaque redacted reasoning blob that GPT 5.6
-// models emit and require replayed on tool-use continuation.
+// ReasoningContent carries the reasoning behind an assistant message back to
+// the model. Exactly one field is set: ReasoningText for Claude models,
+// RedactedContent for GPT 5.6 models, which require their opaque blob replayed
+// on tool-use continuation.
 type ReasoningContent struct {
-	RedactedContent string `json:"redactedContent"` // base64-encoded
+	ReasoningText   *ReasoningText `json:"reasoningText,omitempty"`
+	RedactedContent string         `json:"redactedContent,omitempty"` // base64-encoded
+}
+
+// ReasoningText is Claude thinking as the model returned it. The signature
+// holds the full thinking; the text may be a summary or empty.
+type ReasoningText struct {
+	Text      string `json:"text"`
+	Signature string `json:"signature"`
 }
 
 // HistoryToolUse represents a tool call in an assistant history message.

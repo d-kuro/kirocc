@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/d-kuro/kirocc/internal/httpx"
 	"github.com/d-kuro/kirocc/internal/kiroclient"
+	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
 
 // Re-exports of httpx error type constants so in-package callers stay concise.
@@ -91,7 +93,7 @@ const maxUpstreamMessageRunes = 300
 // is not a definitive 4xx (5xx, 408, 409, a 200 carrying an exception
 // envelope, transport errors) stays a retryable 502. Only the AWS "message"
 // field is forwarded, never the raw body.
-func upstreamCallError(err error, requestedModel string) streamFinalError {
+func upstreamCallError(err error, requestedModel string, payload *kiroproto.Payload) streamFinalError {
 	ue, ok := errors.AsType[*kiroclient.UpstreamError](err)
 	if !ok || !isDefinitiveClientError(ue.Status) {
 		return newStreamFinalError(http.StatusBadGateway, errTypeAPI, "upstream API error")
@@ -108,10 +110,29 @@ func upstreamCallError(err error, requestedModel string) streamFinalError {
 		return final
 	}
 	msg := capUpstreamMessage(ue.Message, "upstream rejected the request")
-	if ue.Reason == "INVALID_MODEL_ID" {
+	switch ue.Reason {
+	case "INVALID_MODEL_ID":
 		msg = fmt.Sprintf("model %q is not available for this Kiro account or organization", requestedModel)
+	// On the Anthropic wording for a bad PDF, Claude Code removes the document and
+	// goes on. Otherwise the document would fail every later request too.
+	case "REQUEST_BODY_INVALID":
+		// Kiro gives this generic reason for a corrupted PDF.
+		if hasDocuments(payload) {
+			msg = "The PDF specified was not valid. Kiro answered: " + msg
+		}
+	case "DOCUMENT_PASSWORD_PROTECTED":
+		msg = "The PDF specified is password protected."
+	case "DOCUMENT_MAXIMUM_PAGES_EXCEEDED":
+		msg = "A maximum of 100 PDF pages may be provided."
 	}
 	return newStreamFinalError(http.StatusBadRequest, errTypeInvalidRequest, msg)
+}
+
+func hasDocuments(p *kiroproto.Payload) bool {
+	return len(p.ConversationState.CurrentMessage.UserInputMessage.Documents) > 0 ||
+		slices.ContainsFunc(p.ConversationState.History, func(entry kiroproto.HistoryEntry) bool {
+			return entry.UserInputMessage != nil && len(entry.UserInputMessage.Documents) > 0
+		})
 }
 
 // isDefinitiveClientError reports whether an upstream status is a 4xx that

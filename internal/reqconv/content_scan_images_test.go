@@ -19,7 +19,7 @@ func TestScanMessageContentPromotesToolResultImages(t *testing.T) {
 			Content: anthropic.MessageContent{
 				Blocks: []anthropic.ContentBlock{{
 					Type: anthropic.BlockTypeImage,
-					Source: &anthropic.ImageSource{
+					Source: &anthropic.MediaSource{
 						Type:      "base64",
 						MediaType: "image/png",
 						Data:      "iVBORw0KGgo=",
@@ -29,7 +29,8 @@ func TestScanMessageContentPromotesToolResultImages(t *testing.T) {
 		}},
 	}
 
-	toolResults, images := scanMessageContent(content)
+	toolResults, attached := scanMessageContent(content)
+	images := attached.images
 
 	if len(toolResults) != 1 {
 		t.Fatalf("expected 1 tool result, got %d", len(toolResults))
@@ -62,7 +63,7 @@ func TestScanMessageContentToolResultTextPlusImage(t *testing.T) {
 			Content: anthropic.MessageContent{
 				Blocks: []anthropic.ContentBlock{
 					{Type: anthropic.BlockTypeText, Text: "rendered ortho_front.png"},
-					{Type: anthropic.BlockTypeImage, Source: &anthropic.ImageSource{
+					{Type: anthropic.BlockTypeImage, Source: &anthropic.MediaSource{
 						Type: "base64", MediaType: "image/jpeg", Data: "/9j/4AAQ",
 					}},
 				},
@@ -70,7 +71,8 @@ func TestScanMessageContentToolResultTextPlusImage(t *testing.T) {
 		}},
 	}
 
-	toolResults, images := scanMessageContent(content)
+	toolResults, attached := scanMessageContent(content)
+	images := attached.images
 
 	if len(images) != 1 || images[0].Format != "jpeg" {
 		t.Fatalf("expected one jpeg image, got %+v", images)
@@ -94,7 +96,7 @@ func TestScanMessageContentSkipsNonBase64ToolResultImage(t *testing.T) {
 			Content: anthropic.MessageContent{
 				Blocks: []anthropic.ContentBlock{{
 					Type: anthropic.BlockTypeImage,
-					Source: &anthropic.ImageSource{
+					Source: &anthropic.MediaSource{
 						Type: "url", MediaType: "image/png", Data: "https://example.com/a.png",
 					},
 				}},
@@ -102,7 +104,8 @@ func TestScanMessageContentSkipsNonBase64ToolResultImage(t *testing.T) {
 		}},
 	}
 
-	toolResults, images := scanMessageContent(content)
+	toolResults, attached := scanMessageContent(content)
+	images := attached.images
 
 	if len(images) != 0 {
 		t.Errorf("expected no images for url source, got %d", len(images))
@@ -119,13 +122,14 @@ func TestScanMessageContentTopLevelImageUnchanged(t *testing.T) {
 	content := anthropic.MessageContent{
 		Blocks: []anthropic.ContentBlock{{
 			Type: anthropic.BlockTypeImage,
-			Source: &anthropic.ImageSource{
+			Source: &anthropic.MediaSource{
 				Type: "base64", MediaType: "image/webp", Data: "UklGRg==",
 			},
 		}},
 	}
 
-	toolResults, images := scanMessageContent(content)
+	toolResults, attached := scanMessageContent(content)
+	images := attached.images
 
 	if len(toolResults) != 0 {
 		t.Errorf("expected no tool results, got %d", len(toolResults))

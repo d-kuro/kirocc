@@ -727,12 +727,9 @@ func TestBuildPayload_AssistantMessageID(t *testing.T) {
 
 func TestPlaceSystemPrompt_InjectsIntoHistory(t *testing.T) {
 	history := []kiroproto.HistoryEntry{
-		{UserInputMessage: &kiroproto.HistoryUserInputMessage{Content: "hello"}},
+		{UserInputMessage: &kiroproto.UserInputMessage{Content: "hello"}},
 	}
-	newHistory, last := placeSystemPrompt("System", history, "current")
-	if last != "current" {
-		t.Fatalf("lastContent changed: %q", last)
-	}
+	newHistory := placeSystemPrompt("System", history)
 	// Should have: [0]=system user, [1]=synthetic ack, [2]=original "hello"
 	if len(newHistory) != 3 {
 		t.Fatalf("newHistory len = %d, want 3", len(newHistory))
@@ -756,10 +753,7 @@ func TestPlaceSystemPrompt_InjectsIntoHistory(t *testing.T) {
 }
 
 func TestPlaceSystemPrompt_NoHistory(t *testing.T) {
-	newHistory, last := placeSystemPrompt("System", nil, "current")
-	if last != "current" {
-		t.Fatalf("last = %q", last)
-	}
+	newHistory := placeSystemPrompt("System", nil)
 	// Even with no history, system prompt pair is created.
 	if len(newHistory) != 2 {
 		t.Fatalf("history len = %d, want 2", len(newHistory))
@@ -777,12 +771,9 @@ func TestPlaceSystemPrompt_NoHistory(t *testing.T) {
 
 func TestPlaceSystemPrompt_EmptySystem(t *testing.T) {
 	history := []kiroproto.HistoryEntry{
-		{UserInputMessage: &kiroproto.HistoryUserInputMessage{Content: "hello"}},
+		{UserInputMessage: &kiroproto.UserInputMessage{Content: "hello"}},
 	}
-	newHistory, last := placeSystemPrompt("", history, "current")
-	if last != "current" {
-		t.Fatalf("last = %q", last)
-	}
+	newHistory := placeSystemPrompt("", history)
 	if newHistory[0].UserInputMessage.Content != "hello" {
 		t.Fatalf("history[0] = %q", newHistory[0].UserInputMessage.Content)
 	}
