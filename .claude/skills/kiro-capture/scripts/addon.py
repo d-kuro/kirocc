@@ -1,10 +1,13 @@
 """mitmproxy addon for capture.sh. Writes each Kiro API call to a JSON file."""
 
 import json
+import logging
 import os
 import re
 import struct
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # The other hosts are for logins, telemetry and updates. Their calls are full of credentials.
 HOSTS = re.compile(r"(runtime|management)\.[\w-]+\.kiro\.dev")
@@ -20,24 +23,24 @@ SECRET_NAMES = {
     "x-amz-security-token",
 }
 ACCOUNT_IN_ARN = re.compile(
-    r"(arn(:|%3A)aws[\w-]*\2codewhisperer\2[\w-]*\2)\d+\2profile(?:/|%2F)\w+"
+    r"(arn(:|%3A)aws[\w-]*\2[\w-]*\2[\w-]*\2)\d{12}(\2profile(/|%2F)\w+)?"
 )
-EVENT_NAME = re.compile(rb":(?:event|exception)-type\x07..([\w-]+)", re.DOTALL)
+EVENT_NAME = re.compile(
+    rb":(?:event-type|exception-type|error-code)\x07..([\w-]+)", re.DOTALL
+)
 
 
 def redact(value):
-    match value:
-        case dict():
-            return {
-                k: REDACTED if k.lower() in SECRET_NAMES and v else redact(v)
-                for k, v in value.items()
-            }
-        case list():
-            return [redact(v) for v in value]
-        case str():
-            return ACCOUNT_IN_ARN.sub(rf"\1{REDACTED}", value)
-        case _:
-            return value
+    if isinstance(value, dict):
+        return {
+            k: REDACTED if k.lower() in SECRET_NAMES and v else redact(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    if isinstance(value, str):
+        return ACCOUNT_IN_ARN.sub(rf"\1{REDACTED}", value)
+    return value
 
 
 def parse_json(text: str):
@@ -101,24 +104,30 @@ class Recorder:
         self.out = out
         self.count = 0
 
+    def requestheaders(self, flow):
+        if HOSTS.fullmatch(flow.request.host):
+            self.count += 1
+            flow.metadata["number"] = self.count
+        else:
+            logger.warning("not recorded: %s", flow.request.host)
+
     def response(self, flow):
-        request, response = flow.request, flow.response
-        if not HOSTS.fullmatch(request.host):
+        if "number" not in flow.metadata:
             return
-        self.count += 1
+        request, response = flow.request, flow.response
         call = {"request": {"method": request.method, "url": request.pretty_url}}
         call["request"] |= read(request)
-        status = "ERR"
         if response:
             status = response.status_code
             call["response"] = {"status": status} | read(response)
         if flow.error:
+            status = "ERR"
             call["error"] = str(flow.error)
 
         target = call["request"]["headers"].get("x-amz-target", "").rpartition(".")[2]
         operation = target or Path(request.path.partition("?")[0]).name or "root"
         host = request.host.partition(".")[0]
-        name = f"{self.count:03d}_{host}_{operation}_{status}.json"
+        name = f"{flow.metadata['number']:03d}_{host}_{operation}_{status}.json"
         text = json.dumps(redact(call), indent=1, ensure_ascii=False)
         (self.out / name).write_text(text)
 

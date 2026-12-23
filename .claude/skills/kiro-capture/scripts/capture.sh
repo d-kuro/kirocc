@@ -6,7 +6,8 @@
 set -euo pipefail
 umask 077
 
-mitmdump=(mitmdump --set flow_detail=0 --listen-host 127.0.0.1 -s "$(dirname "$0")/addon.py")
+# At the info level, mitmdump can log request headers.
+mitmdump=(mitmdump --set flow_detail=0 --set termlog_verbosity=warn --listen-host 127.0.0.1 -s "$(dirname "$0")/addon.py")
 if [[ ${1:-} == --gar ]]; then
   # Hides the rollout flag that makes the V3 engine call /v1/responses.
   mitmdump+=(--modify-body '/~hq GetFeatureConfiguration/"create_response"/"disabled"')
@@ -31,7 +32,7 @@ set -m
 "${mitmdump[@]}" -p "$port" </dev/null >"$log" 2>&1 &
 proxy=$!
 set +m
-trap 'kill "$proxy" 2>/dev/null; wait "$proxy" 2>/dev/null || true' EXIT
+trap 'kill "$proxy" 2>/dev/null || true; wait "$proxy" 2>/dev/null || true' EXIT
 
 until (: <"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
   if ! kill -0 "$proxy" 2>/dev/null; then

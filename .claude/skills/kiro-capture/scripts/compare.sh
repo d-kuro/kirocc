@@ -1,9 +1,9 @@
 #!/bin/bash
 # usage: compare.sh DIR_A DIR_B [OPERATION]
 #
-# Shows how the last OPERATION call differs between two captures: the URL and the
-# headers with their values, and the field names of the request and of the response
-# events. OPERATION is GenerateAssistantResponse (default) or responses.
+# Shows how the last successful OPERATION call differs between two captures: the URL
+# and the headers with their values, and the field names of the request and of the
+# response events. OPERATION is GenerateAssistantResponse (default) or responses.
 set -euo pipefail
 
 if (($# < 2)); then
@@ -18,7 +18,10 @@ b=$(last "$2" "${3:-GenerateAssistantResponse}")
 fields='def fields: [paths | map(if type == "number" then "[]" else . end) | join(".")] | unique[];'
 compare() {
   echo "== $1"
-  diff <(jq -rS "$fields $2" "$a") <(jq -rS "$fields $2" "$b") || (($? == 1))
+  local left right
+  left=$(jq -rS "$fields $2" "$a")
+  right=$(jq -rS "$fields $2" "$b")
+  diff <(echo "$left") <(echo "$right") || (($? == 1))
 }
 echo "< $a"
 echo "> $b"
