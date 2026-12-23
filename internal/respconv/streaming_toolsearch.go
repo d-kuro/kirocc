@@ -47,10 +47,8 @@ func ToolSearchErrorBlock(toolUseID, errorCode string) map[string]any {
 }
 
 // WriteServerToolUse writes a server_tool_use content block start + input delta + stop.
-// It first writes any held content, which ResetAccumulator would discard.
 func (s *SSEWriter) WriteServerToolUse(id, name, input string) {
 	s.ensureStarted()
-	s.writeHeldContent(s.acc.FinalizeStream())
 	s.fireVisibleOutput()
 	s.writeBlock(
 		ServerToolUseBlock(id, name, nil),

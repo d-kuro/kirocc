@@ -3,6 +3,8 @@ package respconv
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/d-kuro/kirocc/internal/anthropic"
 )
 
 // applyStopSequenceFilter checks for stop sequences in the pending buffer + new delta.
@@ -16,7 +18,7 @@ func (a *responseAccumulator) applyStopSequenceFilter(delta string) string {
 			emit := a.stopSeqPending[:idx]
 			a.stopSeqPending = ""
 			a.LocalStop = true
-			a.StopReason = StopReasonStopSequence
+			a.StopReason = anthropic.StopReasonStopSequence
 			a.StopSequence = s
 			return emit
 		}
@@ -45,22 +47,6 @@ func (a *responseAccumulator) flushStopSeqPending() string {
 	out := a.stopSeqPending
 	a.stopSeqPending = ""
 	return out
-}
-
-// resolveStopReason returns the stop_reason and stop_sequence for the Anthropic response.
-func (a *responseAccumulator) resolveStopReason() (stopReason string, stopSequence any) {
-	stopReason = StopReasonEndTurn
-	if a.StopReason != "" {
-		stopReason = a.StopReason
-		if a.StopReason == StopReasonStopSequence {
-			return stopReason, a.StopSequence
-		}
-		return stopReason, nil
-	}
-	if a.HasToolUse {
-		return StopReasonToolUse, nil
-	}
-	return stopReason, nil
 }
 
 // initStopSequences sets the stop sequences and precomputes maxKeep (in runes).

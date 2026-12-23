@@ -16,6 +16,9 @@ type CatalogModel struct {
 	// EffortEnum lists the accepted output_config.effort values, low → high.
 	// Empty means the model does not support effort.
 	EffortEnum []string
+	// ThinkingTypes lists the accepted thinking.type values. Empty means the
+	// model has no thinking field.
+	ThinkingTypes []string
 }
 
 // catalog holds mappings derived from Kiro's model catalog. It is consulted
@@ -25,9 +28,9 @@ type CatalogModel struct {
 // (which `[1m]` aliases must not enable thinking, which SKU a 1M request routes
 // to) that a mechanically derived row cannot reproduce.
 var catalog struct {
-	mu       sync.RWMutex
-	mappings []Mapping
-	efforts  map[string][]string
+	mu           sync.RWMutex
+	mappings     []Mapping
+	capabilities map[string]modelCapability
 }
 
 // SetCatalog installs a discovered model catalog and returns the Kiro SKUs that
@@ -39,7 +42,7 @@ func SetCatalog(discovered []CatalogModel) []string {
 		mappings []Mapping
 		added    []string
 	)
-	efforts := make(map[string][]string, len(discovered))
+	capabilities := make(map[string]modelCapability, len(discovered))
 
 	builtin := make(map[string]struct{}, len(modelMapOrdered))
 	for _, m := range modelMapOrdered {
@@ -50,9 +53,7 @@ func SetCatalog(discovered []CatalogModel) []string {
 		if !strings.HasPrefix(d.ID, "claude-") {
 			continue
 		}
-		if len(d.EffortEnum) > 0 {
-			efforts[d.ID] = d.EffortEnum
-		}
+		capabilities[d.ID] = modelCapability{levels: d.EffortEnum, thinking: d.ThinkingTypes}
 		if _, ok := builtin[d.ID]; !ok {
 			added = append(added, d.ID)
 		}
@@ -80,7 +81,7 @@ func SetCatalog(discovered []CatalogModel) []string {
 
 	catalog.mu.Lock()
 	catalog.mappings = mappings
-	catalog.efforts = efforts
+	catalog.capabilities = capabilities
 	catalog.mu.Unlock()
 	return added
 }
@@ -101,10 +102,10 @@ func catalogMappings() []Mapping {
 	return catalog.mappings
 }
 
-// catalogEffortEnum returns the discovered effort enum for a Kiro SKU.
-func catalogEffortEnum(kiroModel string) ([]string, bool) {
+// catalogCapability returns the discovered capability of a Kiro SKU, or the
+// zero value when the catalog does not list it.
+func catalogCapability(kiroModel string) modelCapability {
 	catalog.mu.RLock()
 	defer catalog.mu.RUnlock()
-	enum, ok := catalog.efforts[kiroModel]
-	return enum, ok
+	return catalog.capabilities[kiroModel]
 }

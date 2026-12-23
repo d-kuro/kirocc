@@ -2,14 +2,8 @@ package respconv
 
 import (
 	"strings"
-)
 
-// Adapter-side stop reason constants.
-const (
-	StopReasonStopSequence = "stop_sequence"
-	StopReasonMaxTokens    = "max_tokens"
-	StopReasonEndTurn      = "end_turn"
-	StopReasonToolUse      = "tool_use"
+	"github.com/d-kuro/kirocc/internal/anthropic"
 )
 
 // EventDelta holds the per-event delta information produced by responseAccumulator.
@@ -19,6 +13,7 @@ type EventDelta struct {
 	HasAssistantContent bool
 	TextDelta           string
 	ThinkingDelta       string
+	Signature           string
 	RedactedContent     string
 	ToolStop            bool
 	ToolUseID           string
@@ -28,7 +23,7 @@ type EventDelta struct {
 	ErrorMessage        string
 	// Stop signal fields — set when adapter-side stop is triggered.
 	StopSignal   bool
-	StopReason   string // StopReasonStopSequence or StopReasonMaxTokens
+	StopReason   string // anthropic.StopReasonStopSequence or anthropic.StopReasonMaxTokens
 	StopSequence string // matched stop sequence (only for stop_sequence)
 }
 
@@ -65,8 +60,12 @@ type responseAccumulator struct {
 	HasText bool
 	// Adapter-side stop tracking.
 	LocalStop    bool
-	StopReason   string // StopReasonStopSequence or StopReasonMaxTokens
+	StopReason   string // anthropic.StopReasonStopSequence or anthropic.StopReasonMaxTokens
 	StopSequence string // matched stop sequence value
+	// Upstream stop reason from metadataEvent, in Kiro's vocabulary.
+	UpstreamStopReason string
+	RefusalCategory    string
+	RefusalExplanation string
 	// Stop sequence detection.
 	stopSequences  []string
 	stopSeqMaxKeep int    // precomputed max(len(s)-1) across stop sequences
@@ -113,15 +112,16 @@ func (a *responseAccumulator) setDropToolNames(names []string) {
 	a.dropToolNames = set
 }
 
-// IsEmptyVisibleEndTurn reports whether the response completed with reasoning
-// content (thinking text or redacted blobs) but no visible text and no tool
-// use — the client would see an empty response, so the caller retries.
+// IsEmptyVisibleEndTurn reports whether the response ended its turn with
+// reasoning content (thinking text, a bare signature, or redacted blobs) but no
+// visible text — the client would see an empty response, so the caller retries.
+// Any other stop reason explains the missing text to the client.
 func (a *responseAccumulator) IsEmptyVisibleEndTurn() bool {
-	if a.LocalStop {
-		return false // stop_sequence/max_tokens are not empty-response cases
+	if reason, _ := a.resolveStopReason(); reason != anthropic.StopReasonEndTurn {
+		return false
 	}
-	hasReasoning := a.ThinkingBuf.Len() > 0 || len(a.RedactedContents) > 0
-	return hasReasoning && a.TextBuf.Len() == 0 && !a.HasToolUse
+	hasReasoning := a.ThinkingBuf.Len() > 0 || a.Signature != "" || len(a.RedactedContents) > 0
+	return hasReasoning && a.TextBuf.Len() == 0
 }
 
 // accumulateThinking applies max_tokens budget to thinking content and writes to ThinkingBuf.

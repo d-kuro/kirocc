@@ -80,10 +80,13 @@ func statsFromAcc(acc *responseAccumulator, res finalResult) NonStreamingStats {
 	}
 }
 
-// IsEmptyVisibleEndTurn reports whether the response had thinking but no visible text or tool use.
+// IsEmptyVisibleEndTurn: see responseAccumulator.IsEmptyVisibleEndTurn.
 func (n *NonStreamingAccumulator) IsEmptyVisibleEndTurn() bool {
 	return n.acc.IsEmptyVisibleEndTurn()
 }
+
+// StoppedEarly: see responseAccumulator.StoppedEarly.
+func (n *NonStreamingAccumulator) StoppedEarly() bool { return n.acc.StoppedEarly() }
 
 // ThinkingLen returns the length of accumulated thinking content.
 func (n *NonStreamingAccumulator) ThinkingLen() int {
@@ -130,7 +133,7 @@ func buildResponseFromAcc(acc *responseAccumulator, model string) (map[string]an
 			"data": rc,
 		})
 	}
-	if acc.ThinkingBuf.Len() > 0 {
+	if acc.ThinkingBuf.Len() > 0 || acc.Signature != "" {
 		block := map[string]any{
 			"type":     anthropic.BlockTypeThinking,
 			"thinking": acc.ThinkingBuf.String(),
@@ -146,9 +149,8 @@ func buildResponseFromAcc(acc *responseAccumulator, model string) (map[string]an
 			"text": acc.TextBuf.String(),
 		})
 	}
-	// When ThinkingBuf has content but no text or tool use, we intentionally
-	// skip injecting an empty text block. The caller detects this via
-	// IsEmptyVisibleEndTurn and retries the request instead.
+	// A reasoning-only response intentionally gets no empty text block. The
+	// caller detects it via IsEmptyVisibleEndTurn and retries the request.
 	for _, tc := range toolCalls {
 		var input any
 		if err := json.Unmarshal([]byte(tc.Input), &input); err != nil {
@@ -172,6 +174,7 @@ func buildResponseFromAcc(acc *responseAccumulator, model string) (map[string]an
 		"model":         model,
 		"stop_reason":   res.StopReason,
 		"stop_sequence": res.StopSequence,
+		"stop_details":  res.StopDetails,
 		"usage":         res.Usage,
 	}, stats
 }

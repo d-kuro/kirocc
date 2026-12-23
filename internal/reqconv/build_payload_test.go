@@ -229,74 +229,57 @@ func TestBuildPayload_NoThinkingXMLInjected(t *testing.T) {
 	}
 }
 
-func TestBuildPayload_EffortReasoningStyle(t *testing.T) {
-	req := &anthropic.Request{
-		Model: "gpt-5.6-sol",
-		Messages: []anthropic.Message{
-			{Role: "user", Content: anthropic.MessageContent{Text: "Hello"}},
-		},
-	}
-	payload, _, err := BuildPayload(req, BuildOptions{ModelID: "gpt-5.6-sol", ConversationID: "conv-test", Effort: "none"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	amrf := payload.AdditionalModelRequestFields
-	if amrf == nil || amrf.Reasoning == nil {
-		t.Fatal("expected additionalModelRequestFields.reasoning")
-	}
-	if amrf.Reasoning.Effort != "none" {
-		t.Fatalf("effort = %q, want none", amrf.Reasoning.Effort)
-	}
-	if amrf.OutputConfig != nil {
-		t.Fatalf("output_config must not be set for reasoning style, got %+v", amrf.OutputConfig)
-	}
-}
-
-func TestBuildPayload_EffortSchemaFollowsModel(t *testing.T) {
+func TestBuildPayload_AdditionalModelRequestFields(t *testing.T) {
 	tests := []struct {
-		name          string
-		modelID       string
-		effort        string
-		wantReasoning bool
+		name string
+		opts BuildOptions
+		want string // JSON of additionalModelRequestFields; "null" = omitted
 	}{
 		{
-			name:          "GPT model uses reasoning schema",
-			modelID:       "gpt-5.6-sol",
-			effort:        "none",
-			wantReasoning: true,
+			name: "neither effort nor thinking",
+			opts: BuildOptions{ModelID: "claude-sonnet-5"},
+			want: `null`,
 		},
 		{
-			name:    "Claude model uses output_config schema",
-			modelID: "claude-opus-4.8",
-			effort:  "high",
+			name: "effort on a Claude model",
+			opts: BuildOptions{ModelID: "claude-opus-4.8", Effort: "max"},
+			want: `{"output_config":{"effort":"max"}}`,
+		},
+		{
+			name: "effort on a GPT model",
+			opts: BuildOptions{ModelID: "gpt-5.6-sol", Effort: "none"},
+			want: `{"reasoning":{"effort":"none"}}`,
+		},
+		{
+			name: "thinking without effort",
+			opts: BuildOptions{ModelID: "claude-sonnet-5", Thinking: &kiroproto.ThinkingConfig{Type: "adaptive"}},
+			want: `{"thinking":{"type":"adaptive"}}`,
+		},
+		{
+			name: "thinking with effort and display",
+			opts: BuildOptions{
+				ModelID:  "claude-sonnet-5",
+				Effort:   "high",
+				Thinking: &kiroproto.ThinkingConfig{Type: "adaptive", Display: "summarized"},
+			},
+			want: `{"output_config":{"effort":"high"},"thinking":{"type":"adaptive","display":"summarized"}}`,
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := &anthropic.Request{
-				Messages: []anthropic.Message{{
-					Role:    "user",
-					Content: anthropic.MessageContent{Text: "Hello"},
-				}},
-			}
-			payload, _, err := BuildPayload(req, BuildOptions{
-				ModelID: tt.modelID,
-				Effort:  tt.effort,
-			})
+			req := &anthropic.Request{Messages: []anthropic.Message{
+				{Role: "user", Content: anthropic.MessageContent{Text: "Hello"}},
+			}}
+			payload, _, err := BuildPayload(req, tt.opts)
 			if err != nil {
 				t.Fatal(err)
 			}
-
-			fields := payload.AdditionalModelRequestFields
-			if fields == nil {
-				t.Fatal("additionalModelRequestFields is nil")
+			got, err := json.Marshal(payload.AdditionalModelRequestFields)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if got := fields.Reasoning != nil; got != tt.wantReasoning {
-				t.Fatalf("reasoning present = %v, want %v", got, tt.wantReasoning)
-			}
-			if got := fields.OutputConfig != nil; got == tt.wantReasoning {
-				t.Fatalf("output_config present = %v, want %v", got, !tt.wantReasoning)
+			if string(got) != tt.want {
+				t.Errorf("additionalModelRequestFields = %s, want %s", got, tt.want)
 			}
 		})
 	}
@@ -388,42 +371,6 @@ func TestBuildPayload_RedactedThinkingOmittedOnCompletedTurn(t *testing.T) {
 		if h.AssistantResponseMessage != nil && h.AssistantResponseMessage.ReasoningContent != nil {
 			t.Fatalf("history[%d] must not carry reasoningContent on a completed turn: %+v", i, h.AssistantResponseMessage.ReasoningContent)
 		}
-	}
-}
-
-func TestBuildPayload_EffortNative(t *testing.T) {
-	req := &anthropic.Request{
-		Model: "claude-opus-4-8",
-		Messages: []anthropic.Message{
-			{Role: "user", Content: anthropic.MessageContent{Text: "Hello"}},
-		},
-	}
-	payload, _, err := BuildPayload(req, BuildOptions{ModelID: "claude-opus-4.8", ConversationID: "conv-test", Effort: "max"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	amrf := payload.AdditionalModelRequestFields
-	if amrf == nil || amrf.OutputConfig == nil {
-		t.Fatal("expected additionalModelRequestFields.output_config")
-	}
-	if amrf.OutputConfig.Effort != "max" {
-		t.Fatalf("effort = %q, want max", amrf.OutputConfig.Effort)
-	}
-}
-
-func TestBuildPayload_EffortOmittedWhenEmpty(t *testing.T) {
-	req := &anthropic.Request{
-		Model: "claude-opus-4-8",
-		Messages: []anthropic.Message{
-			{Role: "user", Content: anthropic.MessageContent{Text: "Hello"}},
-		},
-	}
-	payload, err := buildPayloadForTest(req, "", "claude-opus-4.8", "conv-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if payload.AdditionalModelRequestFields != nil {
-		t.Fatalf("additionalModelRequestFields should be nil when no effort, got %+v", payload.AdditionalModelRequestFields)
 	}
 }
 

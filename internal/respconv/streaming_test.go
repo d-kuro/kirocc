@@ -13,28 +13,43 @@ import (
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
 
+// sseEvents decodes every data line of an SSE body.
+func sseEvents(t *testing.T, body string) []map[string]any {
+	t.Helper()
+	var events []map[string]any
+	for line := range strings.SplitSeq(body, "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+			t.Fatalf("decode SSE data %q: %v", data, err)
+		}
+		events = append(events, ev)
+	}
+	return events
+}
+
+// feedSSE sends events until one stops the stream, and finishes it otherwise.
+func feedSSE(t *testing.T, sw *SSEWriter, events []kiroproto.Event) {
+	t.Helper()
+	if slices.ContainsFunc(events, sw.HandleEvent) {
+		return
+	}
+	if err := sw.Finish(); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+}
+
 // concatTextDeltas extracts every content_block_delta text_delta from an SSE
 // body in order and returns the concatenated text.
 func concatTextDeltas(t *testing.T, sseBody string) string {
 	t.Helper()
 	var out strings.Builder
-	for line := range strings.SplitSeq(sseBody, "\n") {
-		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data: ")
-		if !ok {
-			continue
-		}
-		var ev struct {
-			Type  string `json:"type"`
-			Delta struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"delta"`
-		}
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
-			continue
-		}
-		if ev.Type == "content_block_delta" && ev.Delta.Type == "text_delta" {
-			out.WriteString(ev.Delta.Text)
+	for _, ev := range sseEvents(t, sseBody) {
+		if delta, ok := ev["delta"].(map[string]any); ok && delta["type"] == "text_delta" {
+			out.WriteString(delta["text"].(string))
 		}
 	}
 	return out.String()
@@ -74,30 +89,6 @@ func TestSSEWriter_TextOnly(t *testing.T) {
 	}
 	if !strings.Contains(body, `"stop_reason":"end_turn"`) {
 		t.Fatal("missing end_turn stop_reason")
-	}
-}
-
-func TestSSEWriter_ThinkingWithSignature(t *testing.T) {
-	w := httptest.NewRecorder()
-	sw := NewSSEWriter(context.Background(), w, "claude-sonnet-4.6", 200000, nil, 0, 0)
-
-	sw.HandleEvent(kiroproto.Event{Type: "reasoningContentEvent", ThinkingText: "Let me", Signature: "sig_abc123"})
-	sw.HandleEvent(kiroproto.Event{Type: "reasoningContentEvent", ThinkingText: " think"})
-	sw.HandleEvent(kiroproto.Event{Type: "assistantResponseEvent", Content: "Answer"})
-	_ = sw.Finish()
-
-	body := w.Body.String()
-	if !strings.Contains(body, `"signature":"sig_abc123"`) {
-		t.Fatal("missing signature in thinking block start")
-	}
-	if !strings.Contains(body, `"thinking_delta"`) {
-		t.Fatal("missing thinking_delta")
-	}
-	if !strings.Contains(body, `"thinking":"Let me"`) {
-		t.Fatal("missing first thinking delta")
-	}
-	if !strings.Contains(body, `"thinking":" think"`) {
-		t.Fatal("missing second thinking delta")
 	}
 }
 
@@ -537,26 +528,12 @@ func TestSSEWriter_MaxTokensRedactedOnly_StopsImmediately(t *testing.T) {
 // dropping a block left no gap in the index sequence.
 func sseBlockOrder(t *testing.T, body string) (types []string, indices []int) {
 	t.Helper()
-	for line := range strings.SplitSeq(body, "\n") {
-		data, ok := strings.CutPrefix(line, "data: ")
-		if !ok {
+	for _, ev := range sseEvents(t, body) {
+		if ev["type"] != "content_block_start" {
 			continue
 		}
-		var e struct {
-			Type         string `json:"type"`
-			Index        int    `json:"index"`
-			ContentBlock struct {
-				Type string `json:"type"`
-			} `json:"content_block"`
-		}
-		if err := json.Unmarshal([]byte(data), &e); err != nil {
-			continue
-		}
-		if e.Type != "content_block_start" {
-			continue
-		}
-		types = append(types, e.ContentBlock.Type)
-		indices = append(indices, e.Index)
+		types = append(types, ev["content_block"].(map[string]any)["type"].(string))
+		indices = append(indices, int(ev["index"].(float64)))
 	}
 	return types, indices
 }
@@ -699,7 +676,7 @@ func TestSSEWriter_RedactedOnly_StillEmitted(t *testing.T) {
 
 // Text held back for a partial <thinking> tag or stop sequence must reach the
 // client before the server tool call that ends the round.
-func TestSSEWriter_WriteServerToolUse_FlushesHeldText(t *testing.T) {
+func TestSSEWriter_FlushHeldContent(t *testing.T) {
 	stop := []string{"</output>"}
 	tests := []struct {
 		name       string
@@ -750,6 +727,7 @@ func TestSSEWriter_WriteServerToolUse_FlushesHeldText(t *testing.T) {
 			for _, e := range tt.events {
 				sw.HandleEvent(e)
 			}
+			sw.FlushHeldContent()
 			sw.WriteServerToolUse("srvtoolu_1", "tool_search", `{"query":"x"}`)
 			sw.WriteToolSearchResult("srvtoolu_1", []string{"Read"})
 			if tt.nextRound != "" {
@@ -811,16 +789,7 @@ func TestSSEWriter_WriteDelta_InvalidUTF8(t *testing.T) {
 	}
 
 	body := w.Body.String()
-	for line := range strings.SplitSeq(body, "\n") {
-		data, ok := strings.CutPrefix(line, "data: ")
-		if !ok {
-			continue
-		}
-		var v any
-		if err := json.Unmarshal([]byte(data), &v); err != nil {
-			t.Errorf("SSE data line is not valid JSON: %q: %v", data, err)
-		}
-	}
+	// Decoding fails the test on any data line that is not valid JSON.
 	if got := concatTextDeltas(t, body); got != "next" {
 		t.Errorf("text = %q, want %q", got, "next")
 	}
@@ -912,17 +881,7 @@ func TestSSEWriter_ToolUse_FlushesHeldText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			sw := NewSSEWriter(t.Context(), w, "claude-sonnet-4.6", 200000, tt.stop, tt.maxTokens, 0)
-			stopped := false
-			for _, e := range tt.events {
-				if stopped = sw.HandleEvent(e); stopped {
-					break
-				}
-			}
-			if !stopped {
-				if err := sw.Finish(); err != nil {
-					t.Fatalf("Finish: %v", err)
-				}
-			}
+			feedSSE(t, sw, tt.events)
 
 			body := w.Body.String()
 			if got := concatTextDeltas(t, body); got != tt.wantText {

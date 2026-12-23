@@ -28,6 +28,11 @@ type Event struct {
 	CacheReadInputTokens  int
 	CacheWriteInputTokens int
 	TotalTokens           int
+	// metadataEvent stop reason, and why the model refused when it is
+	// StopReasonContentFiltered
+	StopReason         string
+	RefusalCategory    string
+	RefusalExplanation string
 	// reasoningContentEvent
 	Signature       string
 	RedactedContent string // base64-encoded
@@ -70,6 +75,22 @@ const (
 	EventContextUsage       = "contextUsageEvent"
 	EventInitialResponse    = "initial-response"
 )
+
+// Kiro stop reasons that say more than the frames before them. END_TURN and
+// TOOL_USE have no constant: GPT models report END_TURN after tool calls, so the
+// tool calls themselves are the reliable signal.
+const (
+	StopReasonMaxTokens             = "MAX_TOKENS"
+	StopReasonContentFiltered       = "CONTENT_FILTERED"
+	StopReasonContextWindowExceeded = "MODEL_CONTEXT_WINDOW_EXCEEDED"
+	StopReasonPauseTurn             = "PAUSE_TURN"
+	// StopReasonCompactionRequired asks the client to compact the conversation
+	// before Kiro hands it to another model.
+	StopReasonCompactionRequired = "COMPACTION_REQUIRED_FOR_MODEL_HANDOFF"
+)
+
+// RefusalCategoryUnknown is the refusal category that names no policy area.
+const RefusalCategoryUnknown = "UNKNOWN"
 
 // ParseStream reads AWS Event Stream binary frames from r and calls callback for each parsed Event.
 // If callback returns true, parsing stops and ParseStream returns nil (early stop).
@@ -177,6 +198,13 @@ func ParseStream(ctx context.Context, r io.Reader, callback func(Event) bool) er
 					CacheReadInputTokens  int `json:"cacheReadInputTokens"`
 					CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
 				} `json:"tokenUsage"`
+				StopReason  string `json:"stopReason"`
+				StopDetails struct {
+					Refusal struct {
+						Category    string `json:"category"`
+						Explanation string `json:"explanation"`
+					} `json:"refusal"`
+				} `json:"stopDetails"`
 			}
 			if err := json.Unmarshal(payload, &m); err == nil {
 				tu := m.TokenUsage
@@ -188,6 +216,9 @@ func ParseStream(ctx context.Context, r io.Reader, callback func(Event) bool) er
 					OutputTokens:          tu.OutputTokens,
 					TotalTokens:           tu.TotalTokens,
 					InputTokens:           tu.UncachedInputTokens + tu.CacheReadInputTokens,
+					StopReason:            m.StopReason,
+					RefusalCategory:       m.StopDetails.Refusal.Category,
+					RefusalExplanation:    m.StopDetails.Refusal.Explanation,
 				})
 			} else {
 				slog.Warn("kiro: failed to decode event", "type", eventType, "err", err)

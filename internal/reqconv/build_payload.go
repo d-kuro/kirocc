@@ -16,9 +16,11 @@ type BuildOptions struct {
 	ModelID        string
 	ConversationID string
 	// Effort is the resolved reasoning effort level. Empty means the model does
-	// not support effort or none was requested, in which case
-	// additionalModelRequestFields is omitted entirely.
-	Effort        string
+	// not support effort or none was requested, and the field is omitted.
+	Effort string
+	// Thinking is the resolved thinking configuration. Nil means the model has
+	// no thinking field or the client did not ask, and the field is omitted.
+	Thinking      *kiroproto.ThinkingConfig
 	ToolSearchCtx *toolsearch.Context
 	AdvisorCtx    *advisor.Context
 	WebSearchCtx  *websearch.Context
@@ -77,16 +79,25 @@ func BuildPayload(req *anthropic.Request, options BuildOptions) (*kiroproto.Payl
 	if options.ProfileARN != "" {
 		payload.ProfileARN = options.ProfileARN
 	}
-	if options.Effort != "" {
-		amrf := &kiroproto.AdditionalModelRequestFields{}
-		if models.IsReasoningModel(options.ModelID) {
-			amrf.Reasoning = &kiroproto.ReasoningConfig{Effort: options.Effort}
-		} else {
-			amrf.OutputConfig = &kiroproto.OutputConfig{Effort: options.Effort}
-		}
-		payload.AdditionalModelRequestFields = amrf
-	}
+	payload.AdditionalModelRequestFields = additionalModelRequestFields(options)
 	return payload, nameMap, nil
+}
+
+// additionalModelRequestFields maps the resolved effort and thinking to the
+// schema of the target model, or returns nil when there is nothing to send.
+func additionalModelRequestFields(options BuildOptions) *kiroproto.AdditionalModelRequestFields {
+	if options.Effort == "" && options.Thinking == nil {
+		return nil
+	}
+	fields := &kiroproto.AdditionalModelRequestFields{Thinking: options.Thinking}
+	switch {
+	case options.Effort == "":
+	case models.IsReasoningModel(options.ModelID):
+		fields.Reasoning = &kiroproto.ReasoningConfig{Effort: options.Effort}
+	default:
+		fields.OutputConfig = &kiroproto.OutputConfig{Effort: options.Effort}
+	}
+	return fields
 }
 
 // buildSystemAndTools extracts the system prompt and converts tools.

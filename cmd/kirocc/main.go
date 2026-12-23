@@ -260,6 +260,7 @@ func discoverModels(ctx context.Context, authMgr *auth.AuthManager, regionOverri
 			ID:             m.ID,
 			MaxInputTokens: m.MaxInputTokens,
 			EffortEnum:     m.EffortEnum,
+			ThinkingTypes:  m.ThinkingTypes,
 		})
 	}
 	added := models.SetCatalog(entries)

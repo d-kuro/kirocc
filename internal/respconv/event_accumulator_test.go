@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/d-kuro/kirocc/internal/anthropic"
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
 
@@ -695,7 +696,7 @@ func TestAccumulator_IsEmptyVisibleEndTurn(t *testing.T) {
 					Content: "<thinking>reasoning</thinking>",
 				})
 				a.LocalStop = true
-				a.StopReason = StopReasonMaxTokens
+				a.StopReason = anthropic.StopReasonMaxTokens
 			},
 			expect: false,
 		},
@@ -733,7 +734,7 @@ func TestAccumulator_RedactedContentCountsTowardMaxTokensBudget(t *testing.T) {
 	if !a.LocalStop {
 		t.Fatal("expected LocalStop after blob exceeds max_tokens budget")
 	}
-	if a.StopReason != StopReasonMaxTokens {
+	if a.StopReason != anthropic.StopReasonMaxTokens {
 		t.Fatalf("StopReason = %q, want max_tokens", a.StopReason)
 	}
 	if len(a.RedactedContents) != 1 || len(a.RedactedContents[0]) != 400 {
@@ -769,8 +770,8 @@ func TestAccumulator_RedactedContentReportsMaxTokensStop(t *testing.T) {
 			if delta.StopSignal != tt.wantStopSignal {
 				t.Fatalf("StopSignal = %v, want %v", delta.StopSignal, tt.wantStopSignal)
 			}
-			if tt.wantStopSignal && delta.StopReason != StopReasonMaxTokens {
-				t.Fatalf("StopReason = %q, want %q", delta.StopReason, StopReasonMaxTokens)
+			if tt.wantStopSignal && delta.StopReason != anthropic.StopReasonMaxTokens {
+				t.Fatalf("StopReason = %q, want %q", delta.StopReason, anthropic.StopReasonMaxTokens)
 			}
 		})
 	}
@@ -782,13 +783,13 @@ func TestAccumulator_TrailingBlobDoesNotOverrideStopSequence(t *testing.T) {
 	// (first-wins), or the client would lose the stop_sequence value.
 	a := newAccumulator(272000, []string{"STOP"}, 2, 0)
 	a.ProcessEvent(kiroproto.Event{Type: "assistantResponseEvent", Content: "hi STOP"})
-	if !a.LocalStop || a.StopReason != StopReasonStopSequence {
+	if !a.LocalStop || a.StopReason != anthropic.StopReasonStopSequence {
 		t.Fatalf("precondition: LocalStop=%v StopReason=%q, want stop_sequence latch", a.LocalStop, a.StopReason)
 	}
 
 	a.ProcessEvent(kiroproto.Event{Type: kiroproto.EventReasoningContent, RedactedContent: strings.Repeat("A", 400)})
 
-	if a.StopReason != StopReasonStopSequence {
+	if a.StopReason != anthropic.StopReasonStopSequence {
 		t.Fatalf("StopReason = %q, want stop_sequence to survive the trailing blob", a.StopReason)
 	}
 }

@@ -130,10 +130,12 @@ func (s *SSEWriter) HandleEvent(e kiroproto.Event) bool {
 			}
 			return false
 		}
-		if d.ThinkingDelta == "" {
-			return false
+		if d.ThinkingDelta != "" {
+			s.writeThinkingDelta(d)
 		}
-		s.writeThinkingDelta(d)
+		if d.Signature != "" {
+			s.writeSignatureDelta(d.Signature)
+		}
 		if d.StopSignal {
 			return s.stopOrDrain()
 		}
@@ -228,6 +230,7 @@ func (s *SSEWriter) Finish() error {
 		"delta": map[string]any{
 			"stop_reason":   res.StopReason,
 			"stop_sequence": res.StopSequence,
+			"stop_details":  res.StopDetails,
 		},
 		"usage": res.Usage,
 	})
@@ -235,6 +238,13 @@ func (s *SSEWriter) Finish() error {
 		"type": "message_stop",
 	})
 	return s.writeErr
+}
+
+// FlushHeldContent writes the text still held by the tag/stop parser. Call it
+// once a server-tool call ends the round's text: the released text can itself
+// reach a stop, which StoppedEarly then reports.
+func (s *SSEWriter) FlushHeldContent() {
+	s.writeHeldContent(s.acc.FinalizeStream())
 }
 
 // writeHeldContent writes content that the accumulator held for a partial
@@ -296,11 +306,9 @@ func (s *SSEWriter) switchBlock(blockType string) {
 	switch blockType {
 	case anthropic.BlockTypeThinking:
 		contentBlock = map[string]any{
-			"type":     anthropic.BlockTypeThinking,
-			"thinking": "",
-		}
-		if s.acc.Signature != "" {
-			contentBlock["signature"] = s.acc.Signature
+			"type":      anthropic.BlockTypeThinking,
+			"thinking":  "",
+			"signature": "",
 		}
 	case anthropic.BlockTypeText:
 		contentBlock = map[string]any{
@@ -393,21 +401,22 @@ func (s *SSEWriter) HasContextUsage() bool { return s.acc.HasContextUsage }
 // The bool is false if no meteringEvent was received.
 func (s *SSEWriter) Credits() (float64, bool) { return s.acc.Credits, s.acc.HasCredits }
 
-// RecordTail forwards trailing metadata events (meteringEvent, contextUsageEvent,
-// reasoningContentEvent) to the inner accumulator without writing anything to
-// the SSE stream. Used by the tool-search orchestrator to keep collecting
-// credit/context usage and trailing redacted reasoning blobs after the upstream
-// tool-use frame is detected, so cumulative stats stay accurate and the blob
-// can be replayed into the next round's history.
+// RecordTail forwards trailing events to the inner accumulator without writing
+// anything to the SSE stream. Used by the tool-search orchestrator to keep
+// collecting the stop reason, credit/context usage and trailing redacted
+// reasoning blobs after the upstream tool-use frame is detected, so cumulative
+// stats stay accurate and the blob can be replayed into the next round's history.
+// Text and thinking are dropped: the client never receives them.
 func (s *SSEWriter) RecordTail(e kiroproto.Event) {
 	switch e.Type {
-	case kiroproto.EventMetering, kiroproto.EventContextUsage:
-		s.acc.ProcessEvent(e)
+	case kiroproto.EventAssistantResponse:
+		return
 	case kiroproto.EventReasoningContent:
-		if e.RedactedContent != "" {
-			s.acc.ProcessEvent(e)
+		if e.RedactedContent == "" {
+			return
 		}
 	}
+	s.acc.ProcessEvent(e)
 }
 
 // RedactedContents returns the redacted reasoning blobs accumulated this round.
@@ -443,6 +452,16 @@ func (s *SSEWriter) writeThinkingDelta(d EventDelta) {
 	s.writeDelta("thinking_delta", "thinking", d.ThinkingDelta)
 }
 
+// writeSignatureDelta signs the thinking block. Kiro sends the signature after
+// the thinking text, or without any text when display is "omitted"; the latter
+// opens a block with one empty thinking_delta, as the Anthropic API does.
+func (s *SSEWriter) writeSignatureDelta(signature string) {
+	if s.activeType != anthropic.BlockTypeThinking {
+		s.writeThinkingDelta(EventDelta{})
+	}
+	s.writeDelta("signature_delta", "signature", signature)
+}
+
 // fireVisibleOutput calls OnVisibleOutput once when the first visible content
 // (text or tool_use) is about to be written.
 func (s *SSEWriter) fireVisibleOutput() {
@@ -457,11 +476,13 @@ func (s *SSEWriter) fireVisibleOutput() {
 	}
 }
 
-// IsEmptyVisibleEndTurn reports whether the completed stream had thinking
-// content but no visible text and no tool use.
+// IsEmptyVisibleEndTurn: see responseAccumulator.IsEmptyVisibleEndTurn.
 func (s *SSEWriter) IsEmptyVisibleEndTurn() bool {
 	return s.acc.IsEmptyVisibleEndTurn()
 }
+
+// StoppedEarly: see responseAccumulator.StoppedEarly.
+func (s *SSEWriter) StoppedEarly() bool { return s.acc.StoppedEarly() }
 
 // ThinkingLen returns the length of accumulated thinking content.
 func (s *SSEWriter) ThinkingLen() int {

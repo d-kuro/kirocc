@@ -1,6 +1,7 @@
 package messages
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -68,18 +69,14 @@ func (s *Service) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	kiroModel, thinking, contextWindowSize, anthropicModel := models.Resolve(req.Model, anthropic.HasContext1MBeta(r.Header))
-	if req.IsThinkingEnabled() {
-		thinking = true
-	}
+	kiroModel, suffixThinking, contextWindowSize, anthropicModel := models.Resolve(req.Model, anthropic.HasContext1MBeta(r.Header))
+	opts := s.buildOptions(ctx, req, kiroModel, creds.ProfileARN, ccSessionID, suffixThinking)
 
-	s.logRequest(ctx, short, ccSessionID, kiroModel, contextWindowSize, req, thinking)
-
-	effort := resolveEffort(ctx, kiroModel, req, thinking)
+	logRequest(ctx, short, opts, contextWindowSize, req.Stream)
 
 	// Server-side tools (tool search, advisor, web search) short-circuit to the
 	// orchestrator, which has its own retry loop.
-	tsCtx, advCtx, wsCtx := s.newServerToolContexts(req)
+	tsCtx, advCtx, wsCtx := opts.ToolSearchCtx, opts.AdvisorCtx, opts.WebSearchCtx
 	// A web_search definition with no provider configured cannot be honoured:
 	// Kiro has no web search, and forwarding the definition as a callable tool
 	// returns a tool_use block the client discards — the search silently
@@ -108,16 +105,11 @@ func (s *Service) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 	if tsCtx != nil || advCtx != nil || wsCtx != nil {
-		s.runServerTools(ctx, w, req, creds, tsCtx, advCtx, wsCtx, kiroModel, anthropicModel, contextWindowSize, effort, ccSessionID, short)
+		s.runServerTools(ctx, w, req, creds, opts, anthropicModel, contextWindowSize, short)
 		return
 	}
 
-	payload, nameMap, err := reqconv.BuildPayload(req, reqconv.BuildOptions{
-		ProfileARN:     creds.ProfileARN,
-		ModelID:        kiroModel,
-		ConversationID: ccSessionID,
-		Effort:         effort,
-	})
+	payload, nameMap, err := reqconv.BuildPayload(req, opts)
 	if err != nil {
 		slog.WarnContext(ctx, "payload build error", "trace_id", short, "err", err)
 		httpx.WriteError(w, http.StatusBadRequest, errTypeInvalidRequest, err.Error())
@@ -131,75 +123,72 @@ func (s *Service) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		model:             kiroModel,
 		responseModel:     anthropicModel,
 		contextWindowSize: contextWindowSize,
-		thinking:          thinking,
 		toolNameMap:       nameMap.ReverseMap(),
 	})
 }
 
 // logRequest emits the "--> POST /v1/messages" info log summarizing the call.
-func (s *Service) logRequest(ctx context.Context, short, ccSessionID, kiroModel string, contextWindowSize int, req *anthropic.Request, thinking bool) {
-	var thinkingLog any = false
-	if thinking {
-		if effort := req.Effort(); effort != "" {
-			thinkingLog = effort
-		} else {
-			thinkingLog = "enabled"
-		}
+// Thinking and effort are logged as sent; "default" means the field is omitted
+// and the backend decides.
+func logRequest(ctx context.Context, short string, opts reqconv.BuildOptions, contextWindowSize int, stream bool) {
+	thinking := "default"
+	if opts.Thinking != nil {
+		thinking = opts.Thinking.Type
 	}
 	slog.InfoContext(ctx, "--> POST /v1/messages",
 		"trace_id", short,
-		"session_id", logging.ShortID(ccSessionID),
-		"model", kiroModel,
-		"thinking", thinkingLog,
-		"stream", req.Stream,
+		"session_id", logging.ShortID(opts.ConversationID),
+		"model", opts.ModelID,
+		"thinking", thinking,
+		"effort", cmp.Or(opts.Effort, "default"),
+		"stream", stream,
 		"context_window", formatContextWindow(contextWindowSize),
 	)
 }
 
-// newServerToolContexts builds the per-request server-side tool contexts.
-// Both the live send path and count_tokens call this so the payload they build
-// carries an identical tool set — a token count derived from a different tool
-// list would under-report by the size of the tool schemas.
-func (s *Service) newServerToolContexts(req *anthropic.Request) (*toolsearch.Context, *advisor.Context, *websearch.Context) {
+// buildOptions resolves everything the payload depends on besides the request
+// itself. Both the live send path and count_tokens call this so the payload
+// they build is identical — a token count derived from a different tool list
+// would under-report by the size of the tool schemas.
+func (s *Service) buildOptions(ctx context.Context, req *anthropic.Request, kiroModel, profileARN, conversationID string, suffixThinking bool) reqconv.BuildOptions {
 	tsCtx := toolsearch.NewContext(req.Tools)
 	if tsCtx != nil {
 		tsCtx.PromoteTools(reqconv.ExtractToolReferences(req.Messages))
 	}
-	// models.ResolveKnown is strict by design: an unknown advisor model must
-	// yield model_not_found, never a silent downgrade to a default model.
-	return tsCtx,
-		advisor.NewContext(req.Tools, models.ResolveKnown),
-		websearch.NewContext(req.Tools, s.webSearch, s.webSearchMaxResults)
+	return reqconv.BuildOptions{
+		ProfileARN:     profileARN,
+		ModelID:        kiroModel,
+		ConversationID: conversationID,
+		Effort:         resolveEffort(ctx, kiroModel, req),
+		Thinking:       resolveThinking(ctx, kiroModel, req, suffixThinking),
+		ToolSearchCtx:  tsCtx,
+		// models.ResolveKnown is strict by design: an unknown advisor model must
+		// yield model_not_found, never a silent downgrade to a default model.
+		AdvisorCtx:   advisor.NewContext(req.Tools, models.ResolveKnown),
+		WebSearchCtx: websearch.NewContext(req.Tools, s.webSearch, s.webSearchMaxResults),
+	}
 }
 
 // runServerTools wires up the orchestrator and retries once on empty-visible end_turn.
-func (s *Service) runServerTools(ctx context.Context, w http.ResponseWriter, req *anthropic.Request, creds *auth.Credentials, tsCtx *toolsearch.Context, advCtx *advisor.Context, wsCtx *websearch.Context, kiroModel, responseModel string, contextWindowSize int, effort string, ccSessionID, short string) {
+func (s *Service) runServerTools(ctx context.Context, w http.ResponseWriter, req *anthropic.Request, creds *auth.Credentials, opts reqconv.BuildOptions, responseModel string, contextWindowSize int, short string) {
 	var dropNames []string
-	if tsCtx != nil {
+	if opts.ToolSearchCtx != nil {
 		dropNames = append(dropNames, toolsearch.KiroToolSearchName)
 	}
-	if advCtx != nil {
+	if opts.AdvisorCtx != nil {
 		dropNames = append(dropNames, advisor.KiroToolName)
 	}
-	if wsCtx != nil {
+	if opts.WebSearchCtx != nil {
 		dropNames = append(dropNames, websearch.KiroToolName)
 	}
 	orch := &serverToolOrchestrator{
-		service: s,
-		tsCtx:   tsCtx,
-		advCtx:  advCtx,
-		wsCtx:   wsCtx,
-		req:     req,
-		creds:   creds,
-		buildOpts: reqconv.BuildOptions{
-			ProfileARN:     creds.ProfileARN,
-			ModelID:        kiroModel,
-			ConversationID: ccSessionID,
-			Effort:         effort,
-			ToolSearchCtx:  tsCtx,
-			AdvisorCtx:     advCtx,
-			WebSearchCtx:   wsCtx,
-		},
+		service:           s,
+		tsCtx:             opts.ToolSearchCtx,
+		advCtx:            opts.AdvisorCtx,
+		wsCtx:             opts.WebSearchCtx,
+		req:               req,
+		creds:             creds,
+		buildOpts:         opts,
 		contextWindowSize: contextWindowSize,
 		responseModel:     responseModel,
 		dropNames:         dropNames,

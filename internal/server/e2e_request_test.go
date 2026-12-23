@@ -123,30 +123,62 @@ func TestE2E_EffortNative_NoXMLInjection(t *testing.T) {
 	}
 }
 
-// TestE2E_ThinkingWithoutEffort_SendsDefaultEffort verifies that a request which
-// enables reasoning via thinking.type but specifies no output_config.effort
-// still forwards a native effort level, so the "thinking on" intent reaches the
-// backend (kiro-cli 2.10.0 expresses all reasoning depth through effort).
-func TestE2E_ThinkingWithoutEffort_SendsDefaultEffort(t *testing.T) {
-	p1 := mustJSON(map[string]string{"content": "ok"})
-	client := &capturingClient{events: []any{"assistantResponseEvent", p1}}
-
-	srv := newE2EServer(t, client)
-	defer srv.Close()
-
-	// thinking.type=enabled on an effort-capable model, no explicit effort.
-	resp := postMessages(t, srv.URL, `{"model":"claude-opus-4-8","messages":[{"role":"user","content":"hi"}],"thinking":{"type":"enabled","budget_tokens":1024},"stream":false}`)
-	defer func() { _ = resp.Body.Close() }()
-
-	requireStatus(t, resp, 200)
-	requireCaptured(t, client)
-
-	amrf := client.captured.AdditionalModelRequestFields
-	if amrf == nil || amrf.OutputConfig == nil {
-		t.Fatal("thinking-enabled request should forward a default effort natively")
+// TestE2E_ThinkingNative verifies that thinking reaches Kiro as its own field.
+// Effort alone leaves reasoning off on several models (claude-sonnet-5 among
+// them), and without an explicit effort the backend's per-model default applies.
+func TestE2E_ThinkingNative(t *testing.T) {
+	tests := []struct {
+		name  string
+		model string
+		extra string
+		want  string // JSON of additionalModelRequestFields
+	}{
+		{
+			name:  "enabled without effort",
+			model: "claude-sonnet-5",
+			extra: `"thinking":{"type":"enabled","budget_tokens":1024}`,
+			want:  `{"thinking":{"type":"adaptive"}}`,
+		},
+		{
+			name:  "adaptive with effort and display",
+			model: "claude-sonnet-5",
+			extra: `"thinking":{"type":"adaptive","display":"summarized"},"output_config":{"effort":"high"}`,
+			want:  `{"output_config":{"effort":"high"},"thinking":{"type":"adaptive","display":"summarized"}}`,
+		},
+		{
+			name:  "disabled",
+			model: "claude-sonnet-5",
+			extra: `"thinking":{"type":"disabled"}`,
+			want:  `{"thinking":{"type":"disabled"}}`,
+		},
+		{
+			name:  "disabled on a model that always thinks",
+			model: "claude-opus-5-5",
+			extra: `"thinking":{"type":"disabled"}`,
+			want:  `null`,
+		},
+		{
+			name:  "server tool path",
+			model: "claude-sonnet-5",
+			extra: `"thinking":{"type":"adaptive"},"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5"}]`,
+			want:  `{"thinking":{"type":"adaptive"}}`,
+		},
 	}
-	if amrf.OutputConfig.Effort != "medium" {
-		t.Fatalf("default effort = %q, want medium", amrf.OutputConfig.Effort)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &capturingClient{events: textEvents("ok")}
+			srv := newE2EServer(t, client)
+			defer srv.Close()
+
+			resp := postMessages(t, srv.URL, `{"model":"`+tt.model+`","messages":[{"role":"user","content":"hi"}],"stream":false,`+tt.extra+`}`)
+			defer func() { _ = resp.Body.Close() }()
+			requireStatus(t, resp, 200)
+			requireCaptured(t, client)
+
+			if got := string(mustJSON(client.captured.AdditionalModelRequestFields)); got != tt.want {
+				t.Errorf("additionalModelRequestFields = %s, want %s", got, tt.want)
+			}
+		})
 	}
 }
 

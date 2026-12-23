@@ -3,6 +3,7 @@ package respconv
 import (
 	"testing"
 
+	"github.com/d-kuro/kirocc/internal/anthropic"
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
 
@@ -288,8 +289,8 @@ func TestBuildNonStreamingResponse_HeldTextBeforeMaxTokensTool(t *testing.T) {
 	}
 	resp, _ := BuildNonStreamingResponse(events, "claude-sonnet-4.6", 200000, []string{"</output>"}, 6, 0)
 
-	if got := resp["stop_reason"]; got != StopReasonMaxTokens {
-		t.Errorf("stop_reason = %v, want %s", got, StopReasonMaxTokens)
+	if got := resp["stop_reason"]; got != anthropic.StopReasonMaxTokens {
+		t.Errorf("stop_reason = %v, want %s", got, anthropic.StopReasonMaxTokens)
 	}
 	content := resp["content"].([]any)
 	if len(content) != 2 {

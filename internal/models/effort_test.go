@@ -87,3 +87,46 @@ func TestResolveEffort(t *testing.T) {
 		})
 	}
 }
+
+func TestSupportsThinking(t *testing.T) {
+	tests := []struct {
+		kiroModel    string
+		wantAdaptive bool
+		wantDisabled bool
+	}{
+		{"claude-opus-5", true, true},
+		{"claude-sonnet-5", true, true},
+		{"claude-haiku-5.5", true, true},
+		{"claude-opus-4.8", true, true},
+		{"claude-opus-4.7", true, true},
+		{"claude-opus-4.6", true, true},
+		{"claude-opus-4.6-1m", true, true},
+		{"claude-sonnet-4.6", true, true},
+		{"claude-sonnet-4.6-1m", true, true},
+		// These always reason: the backend answers "disabled" with a 400.
+		{"claude-opus-5.5", true, false},
+		{"claude-sonnet-5.5", true, false},
+		{"claude-fable-5.2", true, false},
+		{"claude-fable-5.1", true, false},
+		// No thinking field in the schema at all.
+		{"claude-opus-4.5", false, false},
+		{"claude-haiku-4.5", false, false},
+		{"gpt-5.6-sol", false, false},
+		{"auto", false, false},
+		{"some-other-model", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kiroModel, func(t *testing.T) {
+			if got := SupportsThinking(tt.kiroModel, ThinkingAdaptive); got != tt.wantAdaptive {
+				t.Errorf("SupportsThinking(%q, adaptive) = %v, want %v", tt.kiroModel, got, tt.wantAdaptive)
+			}
+			if got := SupportsThinking(tt.kiroModel, ThinkingDisabled); got != tt.wantDisabled {
+				t.Errorf("SupportsThinking(%q, disabled) = %v, want %v", tt.kiroModel, got, tt.wantDisabled)
+			}
+			// budget-style thinking is rejected by every Kiro schema.
+			if SupportsThinking(tt.kiroModel, "enabled") {
+				t.Errorf("SupportsThinking(%q, enabled) = true, want false", tt.kiroModel)
+			}
+		})
+	}
+}

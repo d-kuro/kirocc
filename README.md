@@ -14,7 +14,7 @@ Just set `ANTHROPIC_BASE_URL` from any Anthropic API client (e.g., Claude Code) 
 - **Model mapping** — Maps Anthropic model names (e.g., `claude-sonnet-4-6`) to Kiro model names. Customizable via environment variable
 - **Automatic model discovery** — Fetches Kiro's model catalog (`ListAvailableModels`) at startup, so models Kiro launches after a kirocc release resolve with the right context window and effort levels without a code change. Built-in mappings always win; discovery only fills gaps
 - **Custom API region** — Pin the region in `runtime.<region>.kiro.dev` with `-kiro-api-region`, for accounts whose stored credential region is not one Kiro serves
-- **Extended Thinking** — Enable via the `[1m]` suffix, the `thinking` field, or `output_config.effort`. Reasoning depth travels natively as `additionalModelRequestFields.output_config.effort` (validated against each model's enum; defaults to `medium` for effort-capable models when thinking is on without an explicit effort)
+- **Extended Thinking** — Enable via the `thinking` field or the `[1m]` suffix and set its depth with `output_config.effort`. Both travel natively in `additionalModelRequestFields`, limited to the values each model accepts
 - **Tool Search** — Proxy-side implementation of Anthropic's [Tool Search Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool). Supports `tool_search_tool_regex_20251119` and `tool_search_tool_bm25_20251119` with `defer_loading` for on-demand tool discovery
 - **Web Search** — Opt-in proxy-side implementation of Anthropic's [web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) (`web_search_20250305`), which Claude Code's `WebSearch` uses. Kiro has no web search, so the search runs here against Brave, Tavily, Exa or your own endpoint (`-web-search-provider`). Without a provider a request carrying the tool is refused rather than answered without the search
 - **Prompt Caching** — Converts Anthropic tool-level `cache_control` to Kiro `cachePoint`
@@ -198,7 +198,7 @@ The override applies to the API endpoints only. Token refresh still targets the 
 
 ### Automatic model discovery
 
-At startup kirocc calls Kiro's `ListAvailableModels` and installs the result as a fallback layer behind the built-in mapping table. A model Kiro launches after a kirocc release therefore resolves with its real context window and effort enum instead of falling back to pass-through defaults, and shows up in `GET /v1/models`.
+At startup kirocc calls Kiro's `ListAvailableModels` and installs the result as a fallback layer behind the built-in mapping table. A model Kiro launches after a kirocc release therefore resolves with its real context window, effort enum and thinking types instead of falling back to pass-through defaults, and shows up in `GET /v1/models`.
 
 Resolution order is `KIROCC_MODEL_MAPPINGS` → built-in table → discovered catalog, first match wins. Built-ins deliberately win: they encode behaviour a mechanically derived entry cannot reproduce, such as which `[1m]` aliases must _not_ enable extended thinking and which SKU a 1M request routes to.
 
@@ -309,7 +309,7 @@ flowchart TB
    - Extracts system prompt and places it as a history entry pair
    - Parses the `<env>` block from the system prompt into `envState` (`operatingSystem`, `currentWorkingDirectory`) and attaches it to the current message only
    - Reorders tool results to match the preceding assistant's tool_use order
-   - Forwards reasoning effort natively as `additionalModelRequestFields.output_config.effort` at the request root (sibling of `conversationState`); the resolved effort is validated/clamped per model
+   - Forwards thinking and reasoning effort natively as `additionalModelRequestFields.thinking` and `.output_config.effort` at the request root (sibling of `conversationState`), limited to the values each model accepts
    - Converts Anthropic tool-level `cache_control` to Kiro `cachePoint`
 6. Kiro API returns an AWS Event Stream (binary frames)
 7. Response conversion pipeline:
@@ -318,18 +318,20 @@ flowchart TB
    - Intercepts `ToolSearch` tool_use calls, executes search, emits `server_tool_use`/`tool_search_tool_result` SSE events, and re-requests Kiro with discovered tools (up to 3 rounds)
    - Parses `<thinking>` tags from `assistantResponseEvent` or uses `reasoningContentEvent` (with deduplication)
    - Enforces `stop_sequences` and `max_tokens` adapter-side
+   - Maps Kiro's stop reason: output cut off upstream ends with `max_tokens` or `model_context_window_exceeded`, and a declined request with `refusal` plus `stop_details`
    - Detects truncated responses and stores them; a notice is injected into the next request
    - Gate Writer buffers output until visible content arrives, enabling transparent retry of thinking-only responses
 
 ### Extended Thinking
 
-kiro-cli 2.10.0 expresses reasoning depth natively through `output_config.effort`. kirocc forwards it as `additionalModelRequestFields.output_config.effort` at the request root (sibling of `conversationState`):
+Kiro takes two independent fields in `additionalModelRequestFields` at the request root (sibling of `conversationState`): `thinking` switches thinking on or off, and `output_config.effort` sets its depth. Both are forwarded, because several models (e.g. `claude-sonnet-5`) do not think on effort alone:
 
 ```json
 {
   "conversationState": { "...": "..." },
   "additionalModelRequestFields": {
-    "output_config": { "effort": "medium" }
+    "output_config": { "effort": "high" },
+    "thinking": { "type": "adaptive" }
   }
 }
 ```
@@ -346,20 +348,20 @@ Exception: the `[1m]` suffix on an **always-1M** model (`claude-opus-5-5[1m]` / 
 The suffix is matched case-insensitively because Claude Code may emit `[1M]`
 from internal call paths. Responses always use the canonical lowercase `[1m]`.
 
-The reasoning effort sent to the backend is resolved as follows:
+`thinking` is resolved as follows:
 
-1. An explicit, recognized `output_config.effort` wins, validated/clamped to the model's allowed enum (`xhigh` on a 4-value model clamps to `max`; unrecognized strings are dropped).
-2. Otherwise, if reasoning is enabled (via `thinking.type` or the `[1m]` suffix) without an explicit effort, a default effort of `medium` is sent so the intent reaches the backend.
-3. Otherwise the field is omitted.
+- Enabled → `{"type": "adaptive"}`. Kiro has no token budget, so `thinking.budget_tokens` is accepted but ignored. `thinking.display` (`summarized` or `omitted`) is passed through; without it Kiro returns summarized thinking.
+- `thinking.type: "disabled"` → `{"type": "disabled"}`, which also overrides the `[1m]` suffix. `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-fable-5.1` and `claude-fable-5.2` always think and reject the value, so it is omitted there.
+- Neither a `thinking` field nor an enabling `[1m]` suffix → omitted; the backend default applies.
+
+`output_config.effort` is validated against the model's allowed enum (`xhigh` on a 4-value model clamps to `max`; unrecognized strings are dropped). Without an explicit effort the field is omitted and the backend applies the model's own default.
 
 Per-model allowed effort levels:
 
 - `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `claude-opus-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-sonnet-5`, `claude-fable-5.1`, `claude-fable-5.2`: `low`, `medium`, `high`, `xhigh`, `max`
 - `claude-opus-4.6`, `claude-sonnet-4.6` (and their `-1m` variants): `low`, `medium`, `high`, `max` (no `xhigh`; clamps to `max`)
-- Models not listed here fall back to the enum advertised by [model discovery](#automatic-model-discovery), if any
+- Models not listed here fall back to the effort and thinking values advertised by [model discovery](#automatic-model-discovery), if any
 - All other models omit `additionalModelRequestFields` entirely
-
-`thinking.budget_tokens` is accepted in the request but no longer affects behavior; reasoning depth is conveyed entirely through `effort`.
 
 #### GPT 5.6 models (reasoning schema)
 
@@ -377,7 +379,7 @@ The GPT 5.6 family (`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`) uses a diffe
 GPT-specific effort rules:
 
 - No `thinking` field and no explicit effort → the field is omitted entirely (the backend defaults to `high`, matching kiro-cli behavior)
-- `thinking.type: "enabled"` / `"adaptive"` → still omitted (= backend default `high`); no downgrade to `medium`
+- `thinking.type: "enabled"` / `"adaptive"` → still omitted (= backend default `high`)
 - `thinking.type: "disabled"` → `reasoning.effort: "none"` (takes precedence over an explicit effort)
 - Explicit `output_config.effort` → validated against the GPT enum (`none`, `low`, `medium`, `high`, `xhigh`, `max`) and forwarded as `reasoning.effort`
 

@@ -42,26 +42,35 @@ func (a *responseAccumulator) ProcessEvent(e kiroproto.Event) EventDelta {
 		}
 
 	case kiroproto.EventReasoningContent:
-		if e.Signature != "" {
-			a.Signature = e.Signature
-		}
 		if e.RedactedContent != "" {
 			a.accumulateRedacted(e.RedactedContent, &d)
 			return d
 		}
 		// Guard against double-counting: if thinking tags were already parsed
 		// from assistantResponseEvent, skip reasoningContentEvent thinking.
-		if a.suppressReasoningContent {
-			return d
-		}
-		if e.ThinkingText != "" && !a.LocalStop {
+		if e.ThinkingText != "" && !a.LocalStop && !a.suppressReasoningContent {
 			a.accumulateThinking(e.ThinkingText, &d)
+		}
+		// A signature covers the whole thinking text, so it is withheld when a
+		// local stop cut that text short.
+		if e.Signature != "" && !a.LocalStop {
+			a.Signature = e.Signature
+			// Thinking tags precede the text, so a stream can no longer sign
+			// their block once the text has started.
+			if !a.suppressReasoningContent || !a.HasText {
+				d.Signature = e.Signature
+			}
 		}
 
 	case kiroproto.EventToolUse:
 		a.processToolUseEvent(e, &d)
 
 	case kiroproto.EventMetadata:
+		if e.StopReason != "" {
+			a.UpstreamStopReason = e.StopReason
+			a.RefusalCategory = e.RefusalCategory
+			a.RefusalExplanation = e.RefusalExplanation
+		}
 		// Kiro may emit metadataEvent without tokenUsage. Treat an all-zero
 		// event as missing usage rather than authoritative data; otherwise it
 		// would erase metering counts and suppress the pre-count/context fallback.

@@ -29,6 +29,7 @@ type OutputConfig struct {
 type ThinkingConfig struct {
 	Type         string `json:"type"`
 	BudgetTokens int    `json:"budget_tokens,omitzero"`
+	Display      string `json:"display,omitempty"`
 }
 
 // Thinking type constants.
@@ -36,6 +37,23 @@ const (
 	ThinkingTypeEnabled  = "enabled"
 	ThinkingTypeAdaptive = "adaptive"
 	ThinkingTypeDisabled = "disabled"
+)
+
+// Stop reason constants.
+const (
+	StopReasonStopSequence          = "stop_sequence"
+	StopReasonMaxTokens             = "max_tokens"
+	StopReasonEndTurn               = "end_turn"
+	StopReasonToolUse               = "tool_use"
+	StopReasonRefusal               = "refusal"
+	StopReasonPauseTurn             = "pause_turn"
+	StopReasonContextWindowExceeded = "model_context_window_exceeded"
+)
+
+// Thinking display constants.
+const (
+	ThinkingDisplaySummarized = "summarized"
+	ThinkingDisplayOmitted    = "omitted"
 )
 
 // IsThinkingEnabled reports whether extended thinking is enabled in the request.
