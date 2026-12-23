@@ -354,7 +354,7 @@ The reasoning effort sent to the backend is resolved as follows:
 
 Per-model allowed effort levels:
 
-- `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-opus-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-sonnet-5`, `claude-fable-5.1`, `claude-fable-5.2`: `low`, `medium`, `high`, `xhigh`, `max`
+- `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `claude-opus-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-sonnet-5`, `claude-fable-5.1`, `claude-fable-5.2`: `low`, `medium`, `high`, `xhigh`, `max`
 - `claude-opus-4.6`, `claude-sonnet-4.6` (and their `-1m` variants): `low`, `medium`, `high`, `max` (no `xhigh`; clamps to `max`)
 - Models not listed here fall back to the enum advertised by [model discovery](#automatic-model-discovery), if any
 - All other models omit `additionalModelRequestFields` entirely
@@ -383,19 +383,22 @@ GPT-specific effort rules:
 
 GPT reasoning streams as opaque `redacted_thinking` blocks (base64 blobs, no visible thinking text). The blob arrives **after** text/tool_use in the upstream stream and is surfaced to the client in that order. During tool-use continuations the client must send the `redacted_thinking` block back; kirocc replays it as `reasoningContent.redactedContent` in the request history only while that tool round is in flight.
 
-The `[1m]` suffix and `context-1m` header are not supported for GPT models (`gpt-5.6-sol[1m]` does not resolve). Context window is 272k input / 128k output; limits are enforced by the backend, not the proxy.
+The context window is 1M; limits are enforced by the backend, not the proxy. Kiro bills requests above 272k input tokens at [double the credit rate](https://kiro.dev/docs/models/).
 
 #### Model picker integration (discovery aliases)
 
 Claude Code's [gateway model discovery](https://code.claude.com/docs/en/llm-gateway-protocol) fetches `GET /v1/models` and adds the results to the `/model` picker — but it silently drops any ID that doesn't start with `claude` or `anthropic`, so the bare `gpt-5.6-*` IDs never appear. kirocc therefore also advertises `claude-` prefixed discovery aliases:
 
-| Alias                  | Kiro model      | Picker label    |
-| ---------------------- | --------------- | --------------- |
-| `claude-gpt-5.6-sol`   | `gpt-5.6-sol`   | `GPT 5.6 Sol`   |
-| `claude-gpt-5.6-terra` | `gpt-5.6-terra` | `GPT 5.6 Terra` |
-| `claude-gpt-5.6-luna`  | `gpt-5.6-luna`  | `GPT 5.6 Luna`  |
+| Alias                      | Kiro model      | Picker label                 |
+| -------------------------- | --------------- | ---------------------------- |
+| `claude-gpt-5.6-sol`       | `gpt-5.6-sol`   | `GPT 5.6 Sol`                |
+| `claude-gpt-5.6-sol[1m]`   | `gpt-5.6-sol`   | `GPT 5.6 Sol (1M context)`   |
+| `claude-gpt-5.6-terra`     | `gpt-5.6-terra` | `GPT 5.6 Terra`              |
+| `claude-gpt-5.6-terra[1m]` | `gpt-5.6-terra` | `GPT 5.6 Terra (1M context)` |
+| `claude-gpt-5.6-luna`      | `gpt-5.6-luna`  | `GPT 5.6 Luna`               |
+| `claude-gpt-5.6-luna[1m]`  | `gpt-5.6-luna`  | `GPT 5.6 Luna (1M context)`  |
 
-The aliases resolve identically to the canonical IDs (same 272k window, same reasoning schema). To surface them in the picker, launch Claude Code with:
+The aliases reach the same models as the canonical IDs. Without `[1m]`, Claude Code uses its 200k window and stays below the 272k price threshold; pick the 1M entry to use the full window. To surface them in the picker, launch Claude Code with:
 
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:3456
@@ -456,42 +459,47 @@ Queries leave the machine for a third-party API, so the feature is off unless a 
 
 ### Model mappings
 
-| Input model             | Kiro model             | Context window |
-| ----------------------- | ---------------------- | -------------- |
-| `claude-opus-5`         | `claude-opus-5`        | 1M             |
-| `claude-opus-5[1m]`     | `claude-opus-5`        | 1M             |
-| `claude-sonnet-5`       | `claude-sonnet-5`      | 1M             |
-| `claude-sonnet-5[1m]`   | `claude-sonnet-5`      | 1M             |
-| `claude-fable-5-1`      | `claude-fable-5.1`     | 1M             |
-| `claude-fable-5-1[1m]`  | `claude-fable-5.1`     | 1M             |
-| `claude-fable-5-2`      | `claude-fable-5.2`     | 1M             |
-| `claude-fable-5-2[1m]`  | `claude-fable-5.2`     | 1M             |
-| `claude-opus-5-5`       | `claude-opus-5.5`      | 1M             |
-| `claude-opus-5-5[1m]`   | `claude-opus-5.5`      | 1M             |
-| `claude-sonnet-5-5`     | `claude-sonnet-5.5`    | 1M             |
-| `claude-sonnet-5-5[1m]` | `claude-sonnet-5.5`    | 1M             |
-| `claude-haiku-5-5`      | `claude-haiku-5.5`     | 1M             |
-| `claude-haiku-5-5[1m]`  | `claude-haiku-5.5`     | 1M             |
-| `claude-sonnet-4-6`     | `claude-sonnet-4.6`    | 200k           |
-| `claude-sonnet-4-6[1m]` | `claude-sonnet-4.6-1m` | 1M             |
-| `claude-sonnet-4.5`     | `claude-sonnet-4.5`    | 200k           |
-| `claude-sonnet-4.5[1m]` | `claude-sonnet-4.5-1m` | 1M             |
-| `claude-opus-4-8`       | `claude-opus-4.8`      | 1M             |
-| `claude-opus-4-8[1m]`   | `claude-opus-4.8`      | 1M             |
-| `claude-opus-4-7`       | `claude-opus-4.7`      | 1M             |
-| `claude-opus-4-7[1m]`   | `claude-opus-4.7`      | 1M             |
-| `claude-opus-4-6`       | `claude-opus-4.6`      | 1M             |
-| `claude-opus-4-6[1m]`   | `claude-opus-4.6`      | 1M             |
-| `claude-opus-4.5`       | `claude-opus-4.5`      | 200k           |
-| `claude-haiku-4.5`      | `claude-haiku-4.5`     | 200k           |
-| `gpt-5.6-sol`           | `gpt-5.6-sol`          | 272k           |
-| `gpt-5.6-terra`         | `gpt-5.6-terra`        | 272k           |
-| `gpt-5.6-luna`          | `gpt-5.6-luna`         | 272k           |
-| `claude-gpt-5.6-sol`    | `gpt-5.6-sol`          | 272k           |
-| `claude-gpt-5.6-terra`  | `gpt-5.6-terra`        | 272k           |
-| `claude-gpt-5.6-luna`   | `gpt-5.6-luna`         | 272k           |
+| Input model                  | Kiro model             | Context window |
+| ---------------------------- | ---------------------- | -------------- |
+| `claude-opus-5`              | `claude-opus-5`        | 1M             |
+| `claude-opus-5[1m]`          | `claude-opus-5`        | 1M             |
+| `claude-sonnet-5`            | `claude-sonnet-5`      | 1M             |
+| `claude-sonnet-5[1m]`        | `claude-sonnet-5`      | 1M             |
+| `claude-fable-5-1`           | `claude-fable-5.1`     | 1M             |
+| `claude-fable-5-1[1m]`       | `claude-fable-5.1`     | 1M             |
+| `claude-fable-5-2`           | `claude-fable-5.2`     | 1M             |
+| `claude-fable-5-2[1m]`       | `claude-fable-5.2`     | 1M             |
+| `claude-opus-5-5`            | `claude-opus-5.5`      | 1M             |
+| `claude-opus-5-5[1m]`        | `claude-opus-5.5`      | 1M             |
+| `claude-sonnet-5-5`          | `claude-sonnet-5.5`    | 1M             |
+| `claude-sonnet-5-5[1m]`      | `claude-sonnet-5.5`    | 1M             |
+| `claude-haiku-5-5`           | `claude-haiku-5.5`     | 1M             |
+| `claude-haiku-5-5[1m]`       | `claude-haiku-5.5`     | 1M             |
+| `claude-sonnet-4-6`          | `claude-sonnet-4.6`    | 200k           |
+| `claude-sonnet-4-6[1m]`      | `claude-sonnet-4.6-1m` | 1M             |
+| `claude-sonnet-4-5`          | `claude-sonnet-4.5`    | 200k           |
+| `claude-sonnet-4-5-20250929` | `claude-sonnet-4.5`    | 200k           |
+| `claude-opus-4-8`            | `claude-opus-4.8`      | 1M             |
+| `claude-opus-4-8[1m]`        | `claude-opus-4.8`      | 1M             |
+| `claude-opus-4-7`            | `claude-opus-4.7`      | 1M             |
+| `claude-opus-4-7[1m]`        | `claude-opus-4.7`      | 1M             |
+| `claude-opus-4-6`            | `claude-opus-4.6`      | 1M             |
+| `claude-opus-4-6[1m]`        | `claude-opus-4.6`      | 1M             |
+| `claude-opus-4-5`            | `claude-opus-4.5`      | 200k           |
+| `claude-opus-4-5-20251101`   | `claude-opus-4.5`      | 200k           |
+| `claude-haiku-4-5`           | `claude-haiku-4.5`     | 200k           |
+| `claude-haiku-4-5-20251001`  | `claude-haiku-4.5`     | 200k           |
+| `gpt-5.6-sol`                | `gpt-5.6-sol`          | 1M             |
+| `gpt-5.6-terra`              | `gpt-5.6-terra`        | 1M             |
+| `gpt-5.6-luna`               | `gpt-5.6-luna`         | 1M             |
+| `claude-gpt-5.6-sol`         | `gpt-5.6-sol`          | 1M             |
+| `claude-gpt-5.6-sol[1m]`     | `gpt-5.6-sol`          | 1M             |
+| `claude-gpt-5.6-terra`       | `gpt-5.6-terra`        | 1M             |
+| `claude-gpt-5.6-terra[1m]`   | `gpt-5.6-terra`        | 1M             |
+| `claude-gpt-5.6-luna`        | `gpt-5.6-luna`         | 1M             |
+| `claude-gpt-5.6-luna[1m]`    | `gpt-5.6-luna`         | 1M             |
 
-Opus 5.5, Sonnet 5.5, Haiku 5.5, Opus 5, Opus 4.6, 4.7, 4.8, Sonnet 5, Fable 5.1, and Fable 5.2 always use 1M context (no 200k SKU exists upstream). Unlike Sonnet 4.6, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5.1`, and `claude-fable-5.2` have no separate `-1m` SKU: each single SKU is always 1M. The explicit `[1m]`-suffixed aliases (`claude-opus-5-5[1m]` / `claude-opus-5[1m]` / `claude-opus-4-8[1m]` / `claude-opus-4-7[1m]` / `claude-opus-4-6[1m]` / `claude-sonnet-5-5[1m]` / `claude-haiku-5-5[1m]` / `claude-sonnet-5[1m]` / `claude-fable-5-1[1m]` / `claude-fable-5-2[1m]`) are first-class entries that preserve the suffix verbatim in the response `model` field and do **not** enable extended thinking. On these always-1M models, thinking is opt-in via the `thinking` field; the `[1m]` suffix remains a thinking opt-in for models without a first-class always-1M alias.
+Opus 5.5, Sonnet 5.5, Haiku 5.5, Opus 5, Opus 4.6, 4.7, 4.8, Sonnet 5, Fable 5.1, and Fable 5.2 always use 1M context (no 200k SKU exists upstream). So does the GPT 5.6 family. Unlike Sonnet 4.6, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5.1`, and `claude-fable-5.2` have no separate `-1m` SKU: each single SKU is always 1M. The explicit `[1m]`-suffixed aliases (`claude-opus-5-5[1m]` / `claude-opus-5[1m]` / `claude-opus-4-8[1m]` / `claude-opus-4-7[1m]` / `claude-opus-4-6[1m]` / `claude-sonnet-5-5[1m]` / `claude-haiku-5-5[1m]` / `claude-sonnet-5[1m]` / `claude-fable-5-1[1m]` / `claude-fable-5-2[1m]`) are first-class entries that preserve the suffix verbatim in the response `model` field and do **not** enable extended thinking. On these always-1M models, thinking is opt-in via the `thinking` field; the `[1m]` suffix remains a thinking opt-in for models without a first-class always-1M alias.
 
 Unmatched `claude-*` models are passed through as-is. Non-claude models fall back to `claude-sonnet-4.6` (the `gpt-5.6-*` IDs and their `claude-gpt-5.6-*` discovery aliases above are explicit entries and do not fall back).
 

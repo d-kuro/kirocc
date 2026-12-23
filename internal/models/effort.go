@@ -43,7 +43,7 @@ var (
 // and accepted effort values of each upstream model. Models absent from this
 // table do not support effort.
 var effortCapabilities = map[string]effortCapability{
-	// 5-value enum (includes xhigh); 128000 max-output models.
+	// 5-value enum (includes xhigh).
 	"claude-opus-5":     {levels: fullEffortLevels},
 	"claude-opus-4.8":   {levels: fullEffortLevels},
 	"claude-opus-4.7":   {levels: fullEffortLevels},
@@ -51,15 +51,14 @@ var effortCapabilities = map[string]effortCapability{
 	"claude-fable-5.2":  {levels: fullEffortLevels},
 	"claude-opus-5.5":   {levels: fullEffortLevels},
 	"claude-sonnet-5.5": {levels: fullEffortLevels},
-	// 5-value enum (includes xhigh); 64000 max-output model.
-	"claude-sonnet-5": {levels: fullEffortLevels},
-	// 4-value enum (no xhigh); 64000 max-output models.
+	"claude-haiku-5.5":  {levels: fullEffortLevels},
+	"claude-sonnet-5":   {levels: fullEffortLevels},
+	// 4-value enum (no xhigh).
 	"claude-opus-4.6":      {levels: standardEffortLevels},
 	"claude-sonnet-4.6":    {levels: standardEffortLevels},
 	"claude-opus-4.6-1m":   {levels: standardEffortLevels},
 	"claude-sonnet-4.6-1m": {levels: standardEffortLevels},
-	// GPT 5.6 family: 6-value enum including none (reasoning.effort schema);
-	// 128000 max-output models.
+	// GPT 5.6 family: 6-value enum including none (reasoning.effort schema).
 	"gpt-5.6-sol":   {reasoning: true, levels: reasoningEffortLevels},
 	"gpt-5.6-terra": {reasoning: true, levels: reasoningEffortLevels},
 	"gpt-5.6-luna":  {reasoning: true, levels: reasoningEffortLevels},
@@ -69,10 +68,9 @@ var effortCapabilities = map[string]effortCapability{
 
 // IsReasoningModel reports whether the resolved Kiro model belongs to a
 // reasoning-style family (GPT 5.6). These models share a bundle of behaviors:
-// the reasoning.effort wire schema (instead of output_config.effort), opaque
-// redacted_thinking blobs that trail tool_use and must be drained and
-// replayed, and no [1m]/thinking suffix support. Unknown models are
-// Claude-compatible (false).
+// the reasoning.effort wire schema (instead of output_config.effort) and opaque
+// redacted_thinking blobs that trail tool_use and must be drained and replayed.
+// Unknown models are Claude-compatible (false).
 func IsReasoningModel(kiroModel string) bool {
 	return effortCapabilities[kiroModel].reasoning
 }

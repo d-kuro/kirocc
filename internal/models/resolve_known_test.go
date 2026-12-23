@@ -51,12 +51,18 @@ func TestResolveKnown(t *testing.T) {
 			wantOK:        true,
 		},
 		{
-			// Reasoning models have no 1M variant and no thinking opt-in, so a
-			// [1m]-suffixed GPT ID must not resolve — matching Resolve, which
-			// refuses to route it.
-			name:   "reasoning model with 1m suffix is rejected",
-			model:  "gpt-5.6-sol[1m]",
-			wantOK: false,
+			name:          "reasoning model with 1m suffix resolves",
+			model:         "gpt-5.6-sol[1m]",
+			wantKiro:      "gpt-5.6-sol",
+			wantAnthropic: "gpt-5.6-sol",
+			wantOK:        true,
+		},
+		{
+			name:          "dated anthropic form",
+			model:         "claude-haiku-4-5-20251001",
+			wantKiro:      "claude-haiku-4.5",
+			wantAnthropic: "claude-haiku-4-5-20251001",
+			wantOK:        true,
 		},
 		{
 			name:          "reasoning model without suffix resolves",

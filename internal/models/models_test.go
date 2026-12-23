@@ -345,7 +345,7 @@ func TestResolve(t *testing.T) {
 			model:              "claude-haiku-4.5",
 			wantKiroModel:      "claude-haiku-4.5",
 			wantContextWindow:  DefaultContextWindowSize,
-			wantAnthropicModel: "claude-haiku-4.5",
+			wantAnthropicModel: "claude-haiku-4-5",
 		},
 		{
 			name:               "claude-haiku-4.5 with thinking suffix no 1m variant",
@@ -353,7 +353,7 @@ func TestResolve(t *testing.T) {
 			wantKiroModel:      "claude-haiku-4.5",
 			wantThinking:       true,
 			wantContextWindow:  DefaultContextWindowSize,
-			wantAnthropicModel: "claude-haiku-4.5",
+			wantAnthropicModel: "claude-haiku-4-5",
 		},
 		{
 			name:               "claude-haiku-4.5 with context1M no 1m variant keeps thinking off",
@@ -361,7 +361,7 @@ func TestResolve(t *testing.T) {
 			context1M:          true,
 			wantKiroModel:      "claude-haiku-4.5",
 			wantContextWindow:  DefaultContextWindowSize,
-			wantAnthropicModel: "claude-haiku-4.5",
+			wantAnthropicModel: "claude-haiku-4-5",
 		},
 		{
 			name:               "kiro model name claude-sonnet-4.6 with thinking suffix resolves to 1m",
@@ -402,62 +402,125 @@ func TestResolve(t *testing.T) {
 			wantAnthropicModel: "claude-sonnet-4-6",
 		},
 		{
-			name:               "gpt-5.6-sol resolves with 272k window",
+			name:               "gpt-5.6-sol has a 1M window",
 			model:              "gpt-5.6-sol",
 			wantKiroModel:      "gpt-5.6-sol",
-			wantContextWindow:  272_000,
-			wantAnthropicModel: "gpt-5.6-sol",
-		},
-		{
-			name:               "gpt-5.6-terra resolves with 272k window",
-			model:              "gpt-5.6-terra",
-			wantKiroModel:      "gpt-5.6-terra",
-			wantContextWindow:  272_000,
-			wantAnthropicModel: "gpt-5.6-terra",
-		},
-		{
-			name:               "gpt-5.6-luna resolves with 272k window",
-			model:              "gpt-5.6-luna",
-			wantKiroModel:      "gpt-5.6-luna",
-			wantContextWindow:  272_000,
-			wantAnthropicModel: "gpt-5.6-luna",
-		},
-		{
-			name:               "gpt-5.6-sol[1m] does not match and falls back to default",
-			model:              "gpt-5.6-sol[1m]",
-			wantThinking:       true,
-			wantKiroModel:      DefaultModel,
-			wantContextWindow:  DefaultContextWindowSize,
-			wantAnthropicModel: "claude-sonnet-4-6",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "gpt-5.6-sol[1m]",
 		},
 		{
 			name:               "claude-gpt-5.6-sol discovery alias resolves to gpt-5.6-sol",
 			model:              "claude-gpt-5.6-sol",
 			wantKiroModel:      "gpt-5.6-sol",
-			wantContextWindow:  272_000,
-			wantAnthropicModel: "claude-gpt-5.6-sol",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-gpt-5.6-sol[1m]",
+		},
+		{
+			name:               "claude-gpt-5.6-sol[1m] advertises 1M without enabling thinking",
+			model:              "claude-gpt-5.6-sol[1m]",
+			wantKiroModel:      "gpt-5.6-sol",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-gpt-5.6-sol[1m]",
+		},
+		{
+			name:               "gpt-5.6-terra has a 1M window",
+			model:              "gpt-5.6-terra",
+			wantKiroModel:      "gpt-5.6-terra",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "gpt-5.6-terra[1m]",
 		},
 		{
 			name:               "claude-gpt-5.6-terra discovery alias resolves to gpt-5.6-terra",
 			model:              "claude-gpt-5.6-terra",
 			wantKiroModel:      "gpt-5.6-terra",
-			wantContextWindow:  272_000,
-			wantAnthropicModel: "claude-gpt-5.6-terra",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-gpt-5.6-terra[1m]",
+		},
+		{
+			name:               "claude-gpt-5.6-terra[1m] advertises 1M without enabling thinking",
+			model:              "claude-gpt-5.6-terra[1m]",
+			wantKiroModel:      "gpt-5.6-terra",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-gpt-5.6-terra[1m]",
+		},
+		{
+			name:               "gpt-5.6-luna has a 1M window",
+			model:              "gpt-5.6-luna",
+			wantKiroModel:      "gpt-5.6-luna",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "gpt-5.6-luna[1m]",
 		},
 		{
 			name:               "claude-gpt-5.6-luna discovery alias resolves to gpt-5.6-luna",
 			model:              "claude-gpt-5.6-luna",
 			wantKiroModel:      "gpt-5.6-luna",
-			wantContextWindow:  272_000,
-			wantAnthropicModel: "claude-gpt-5.6-luna",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-gpt-5.6-luna[1m]",
 		},
 		{
-			name:               "claude-gpt-5.6-sol[1m] falls back to default instead of claude passthrough",
-			model:              "claude-gpt-5.6-sol[1m]",
+			name:               "claude-gpt-5.6-luna[1m] advertises 1M without enabling thinking",
+			model:              "claude-gpt-5.6-luna[1m]",
+			wantKiroModel:      "gpt-5.6-luna",
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "claude-gpt-5.6-luna[1m]",
+		},
+		{
+			name:               "gpt-5.6-sol[1m] resolves",
+			model:              "gpt-5.6-sol[1m]",
+			wantKiroModel:      "gpt-5.6-sol",
 			wantThinking:       true,
-			wantKiroModel:      DefaultModel,
+			wantContextWindow:  ThinkingContextWindowSize,
+			wantAnthropicModel: "gpt-5.6-sol[1m]",
+		},
+		{
+			name:               "claude-haiku-4-5",
+			model:              "claude-haiku-4-5",
+			wantKiroModel:      "claude-haiku-4.5",
 			wantContextWindow:  DefaultContextWindowSize,
-			wantAnthropicModel: "claude-sonnet-4-6",
+			wantAnthropicModel: "claude-haiku-4-5",
+		},
+		{
+			name:               "claude-haiku-4-5-20251001",
+			model:              "claude-haiku-4-5-20251001",
+			wantKiroModel:      "claude-haiku-4.5",
+			wantContextWindow:  DefaultContextWindowSize,
+			wantAnthropicModel: "claude-haiku-4-5-20251001",
+		},
+		{
+			name:               "claude-opus-4-5",
+			model:              "claude-opus-4-5",
+			wantKiroModel:      "claude-opus-4.5",
+			wantContextWindow:  DefaultContextWindowSize,
+			wantAnthropicModel: "claude-opus-4-5",
+		},
+		{
+			name:               "claude-opus-4-5-20251101",
+			model:              "claude-opus-4-5-20251101",
+			wantKiroModel:      "claude-opus-4.5",
+			wantContextWindow:  DefaultContextWindowSize,
+			wantAnthropicModel: "claude-opus-4-5-20251101",
+		},
+		{
+			name:               "claude-sonnet-4-5",
+			model:              "claude-sonnet-4-5",
+			wantKiroModel:      "claude-sonnet-4.5",
+			wantContextWindow:  DefaultContextWindowSize,
+			wantAnthropicModel: "claude-sonnet-4-5",
+		},
+		{
+			name:               "claude-sonnet-4-5-20250929",
+			model:              "claude-sonnet-4-5-20250929",
+			wantKiroModel:      "claude-sonnet-4.5",
+			wantContextWindow:  DefaultContextWindowSize,
+			wantAnthropicModel: "claude-sonnet-4-5-20250929",
+		},
+		{
+			name:               "claude-sonnet-4.5 has no 1M SKU",
+			model:              "claude-sonnet-4.5[1m]",
+			wantKiroModel:      "claude-sonnet-4.5",
+			wantThinking:       true,
+			wantContextWindow:  DefaultContextWindowSize,
+			wantAnthropicModel: "claude-sonnet-4-5",
 		},
 		{
 			name:               "env override custom model",
@@ -633,8 +696,11 @@ func TestListModels_DisplayNames(t *testing.T) {
 	}{
 		// Discovery aliases for the non-claude models.
 		{id: "claude-gpt-5.6-sol", want: "GPT 5.6 Sol"},
+		{id: "claude-gpt-5.6-sol[1m]", want: "GPT 5.6 Sol (1M context)"},
 		{id: "claude-gpt-5.6-terra", want: "GPT 5.6 Terra"},
+		{id: "claude-gpt-5.6-terra[1m]", want: "GPT 5.6 Terra (1M context)"},
 		{id: "claude-gpt-5.6-luna", want: "GPT 5.6 Luna"},
+		{id: "claude-gpt-5.6-luna[1m]", want: "GPT 5.6 Luna (1M context)"},
 		// Auto model: advertised as claude-auto with display name "Auto".
 		{id: "claude-auto", want: "Auto"},
 		{id: "auto"},
@@ -655,8 +721,8 @@ func TestListModels_DisplayNames(t *testing.T) {
 		// Separate 1M SKU: both windows are pickable.
 		{id: "claude-sonnet-4-6", want: "Sonnet 4.6"},
 		{id: "claude-sonnet-4-6[1m]", want: "Sonnet 4.6 (1M context)"},
-		// An unnamed row stays out of the picker, `[1m]` alias included.
-		{id: "claude-sonnet-4.5[1m]", wantAbsent: true},
+		// An unnamed row stays out of the picker.
+		{id: "claude-sonnet-4-5", wantAbsent: true},
 	}
 
 	got := make(map[string]string)
@@ -767,18 +833,13 @@ func TestIsReasoningModel_EnvAliasToGPT(t *testing.T) {
 	}
 }
 
-func TestResolve_EnvAliasToGPT_SuffixStillRejected(t *testing.T) {
-	// The tier-2 [1m]-strip exclusion is judged by the resolved Kiro
-	// model's intrinsic capability, so an env alias to a GPT model
-	// inherits it. Both the canonical ID and the alias must reject the
-	// suffix and fall through to the default fallback.
+func TestResolve_EnvAliasToGPT_Suffix(t *testing.T) {
+	// The suffix must never send a GPT alias to DefaultModel.
 	t.Setenv("KIROCC_MODEL_MAPPINGS", `[{"anthropic":"my-gpt","kiro":"gpt-5.6-sol","context_window_size":272000}]`)
 
-	for _, model := range []string{"gpt-5.6-sol[1m]", "my-gpt[1m]"} {
-		kiroModel, _, _, _ := Resolve(model, false)
-		if kiroModel != DefaultModel {
-			t.Errorf("Resolve(%q) kiroModel = %q, want default fallback %q", model, kiroModel, DefaultModel)
-		}
+	kiroModel, _, window, anthropicModel := Resolve("my-gpt[1m]", false)
+	if kiroModel != "gpt-5.6-sol" || window != 272_000 || anthropicModel != "my-gpt" {
+		t.Errorf("Resolve(my-gpt[1m]) = (%q, %d, %q), want (gpt-5.6-sol, 272000, my-gpt)", kiroModel, window, anthropicModel)
 	}
 }
 
