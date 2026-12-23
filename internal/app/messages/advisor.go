@@ -243,7 +243,7 @@ func (o *serverToolOrchestrator) buildAdvisorPayload(msgs []anthropic.Message) (
 // The result text matches what reqconv.ServerToolResultText produces when the
 // same round is replayed from client-supplied history, so the executor sees an
 // identical rendering either way.
-func (o *serverToolOrchestrator) appendAdvisorMessages(msgs []anthropic.Message, srvToolUseID string, outcome advisorOutcome, redacted []string) []anthropic.Message {
+func (o *serverToolOrchestrator) appendAdvisorMessages(msgs []anthropic.Message, srvToolUseID string, outcome advisorOutcome, reasoning []anthropic.ContentBlock) []anthropic.Message {
 	var resultText string
 	var isError bool
 	if outcome.errorCode != "" {
@@ -257,5 +257,5 @@ func (o *serverToolOrchestrator) appendAdvisorMessages(msgs []anthropic.Message,
 	} else {
 		resultText = outcome.text
 	}
-	return appendServerToolRound(msgs, srvToolUseID, advisor.KiroToolName, map[string]any{}, resultText, isError, redacted)
+	return appendServerToolRound(msgs, srvToolUseID, advisor.KiroToolName, map[string]any{}, resultText, isError, reasoning)
 }

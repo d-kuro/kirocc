@@ -76,6 +76,20 @@ func extractReplayableRedactedThinking(msg anthropic.Message, answeredIDs []stri
 	return data
 }
 
+// signedThinking returns the last signed thinking block of an assistant message
+// in Kiro's form, or nil. Kiro takes one reasoning entry per message and ignores
+// unsigned thinking.
+func signedThinking(content anthropic.MessageContent) *kiroproto.ReasoningContent {
+	for _, b := range slices.Backward(content.Blocks) {
+		if b.Type == anthropic.BlockTypeThinking && b.Signature != "" {
+			return &kiroproto.ReasoningContent{
+				ReasoningText: &kiroproto.ReasoningText{Text: b.Thinking, Signature: b.Signature},
+			}
+		}
+	}
+	return nil
+}
+
 // answersToolUses reports whether any of resultIDs answers one of the given
 // tool uses — i.e. the assistant's tool round is the one currently being
 // continued.
@@ -89,11 +103,13 @@ func answersToolUses(toolUses []kiroproto.HistoryToolUse, resultIDs []string) bo
 }
 
 // buildHistory converts normalized Anthropic messages to Kiro history entries.
+// Signed thinking is replayed on every assistant message, as the Anthropic API
+// expects of its clients.
 //
 // currentToolResultIDs are the tool_use IDs referenced by the current (last)
 // user message's tool_result blocks. A redacted reasoning blob is replayed
 // only on the trailing assistant message whose tool_use IDs those results
-// answer — captures show completed turns omit reasoningContent entirely.
+// answer — captures show GPT turns omit reasoningContent once completed.
 func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolResultIDs []string) []kiroproto.HistoryEntry {
 	var history []kiroproto.HistoryEntry
 
@@ -142,8 +158,9 @@ func buildHistory(msgs []anthropic.Message, nameMap *ToolNameMap, currentToolRes
 				idSeedBuilder.WriteString(tu.ToolUseID)
 			}
 			arm := &kiroproto.AssistantResponseMessage{
-				MessageID: uuid.NewSHA1(uuid.NameSpaceURL, []byte(idSeedBuilder.String())).String(),
-				Content:   content,
+				MessageID:        uuid.NewSHA1(uuid.NameSpaceURL, []byte(idSeedBuilder.String())).String(),
+				Content:          content,
+				ReasoningContent: signedThinking(msg.Content),
 			}
 
 			// kiro-cli leaves thinking blocks out of history toolUses.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/d-kuro/kirocc/internal/anthropic"
 	"github.com/d-kuro/kirocc/internal/kiroproto"
 )
 
@@ -432,9 +433,9 @@ func TestSSEWriter_RecordTail_RedactedContent(t *testing.T) {
 	if w.Body.Len() != bodyBefore {
 		t.Fatalf("RecordTail wrote SSE bytes (%d → %d)", bodyBefore, w.Body.Len())
 	}
-	got := sw.RedactedContents()
-	if len(got) != 1 || got[0] != redacted {
-		t.Fatalf("RedactedContents() = %v, want one 400-rune blob", got)
+	got := sw.ReasoningBlocks()
+	if len(got) != 1 || got[0].Type != anthropic.BlockTypeRedactedThinking || got[0].Data != redacted {
+		t.Fatalf("ReasoningBlocks() = %+v, want one 400-rune blob", got)
 	}
 	inputTokens, outputTokens := sw.Usage()
 	if inputTokens != 100 || outputTokens < 1 {

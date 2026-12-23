@@ -93,6 +93,11 @@ func (n *NonStreamingAccumulator) ThinkingLen() int {
 	return n.acc.ThinkingBuf.Len()
 }
 
+// ReasoningBlocks: see responseAccumulator.ReasoningBlocks.
+func (n *NonStreamingAccumulator) ReasoningBlocks() []anthropic.ContentBlock {
+	return n.acc.ReasoningBlocks()
+}
+
 // RedactedContents returns the redacted reasoning blobs accumulated so far.
 func (n *NonStreamingAccumulator) RedactedContents() []string {
 	return n.acc.RedactedContents

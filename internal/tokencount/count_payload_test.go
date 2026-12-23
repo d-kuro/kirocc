@@ -124,6 +124,34 @@ func TestCountPayload_HistoryImagesAndNoMutation(t *testing.T) {
 	}
 }
 
+// A signature is opaque base64 that Kiro does not bill as text.
+func TestCountPayload_ExcludesThinkingSignature(t *testing.T) {
+	payload := func(signature string) *kiroproto.Payload {
+		return &kiroproto.Payload{ConversationState: kiroproto.ConversationState{History: []kiroproto.HistoryEntry{
+			{AssistantResponseMessage: &kiroproto.AssistantResponseMessage{
+				Content:          "answer",
+				ReasoningContent: &kiroproto.ReasoningContent{ReasoningText: &kiroproto.ReasoningText{Text: "plan", Signature: signature}},
+			}},
+		}}}
+	}
+	want, err := CountPayload(payload(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := strings.Repeat("Ab3/", 500)
+	signed := payload(signature)
+	got, err := CountPayload(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("count with a signature = %d, want %d", got, want)
+	}
+	if signed.ConversationState.History[0].AssistantResponseMessage.ReasoningContent.ReasoningText.Signature != signature {
+		t.Error("CountPayload changed the payload")
+	}
+}
+
 func TestCountPayload_Nil(t *testing.T) {
 	n, err := CountPayload(nil)
 	if err != nil {
@@ -139,7 +167,7 @@ func TestCountPayload_Nil(t *testing.T) {
 func TestCountPayload_NoBytesLeak(t *testing.T) {
 	marker := strings.Repeat("ZZZZ", 500)
 	p := payloadWithImage(marker)
-	stripped, collected := stripImageBytes(p)
+	stripped, collected := stripBase64(p)
 	data, err := marshalPayload(stripped)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)

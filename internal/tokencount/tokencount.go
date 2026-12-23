@@ -80,10 +80,12 @@ const fallbackImageTokens = 1600
 // as more than roughly this many tokens.
 const maxImageTokens = 1600
 
-// CountPayload counts the prompt tokens for a Kiro payload while excluding the
-// base64 image bytes from the tiktoken pass. The raw base64 of an image tokenizes
-// into millions of tokens, which does not reflect how the backend meters images,
-// so each image is blanked out and replaced with a dimension-based estimate.
+// CountPayload counts the prompt tokens for a Kiro payload while excluding
+// base64 data from the tiktoken pass. The raw base64 of an image tokenizes into
+// millions of tokens, which does not reflect how the backend meters images, so
+// each image is blanked out and replaced with a dimension-based estimate.
+// Thinking signatures are blanked out too: the thinking text beside them is
+// what gets counted.
 //
 // The estimate is ceil(width*height/750) capped at maxImageTokens, matching
 // Anthropic's image token formula; images whose dimensions cannot be read fall
@@ -93,7 +95,7 @@ func CountPayload(p *kiroproto.Payload) (int, error) {
 		return 0, nil
 	}
 
-	stripped, imageBytes := stripImageBytes(p)
+	stripped, imageBytes := stripBase64(p)
 
 	data, err := marshalPayload(stripped)
 	if err != nil {
@@ -116,10 +118,11 @@ func marshalPayload(p *kiroproto.Payload) ([]byte, error) {
 	return json.Marshal(p)
 }
 
-// stripImageBytes returns a copy of the payload with every image's base64 bytes
-// cleared, along with the collected original base64 strings in payload order so
-// each can be given a dimension-based estimate. The input payload is not mutated.
-func stripImageBytes(p *kiroproto.Payload) (*kiroproto.Payload, []string) {
+// stripBase64 returns a copy of the payload with every image's base64 bytes and
+// every thinking signature cleared, along with the original image strings in
+// payload order so each can be given a dimension-based estimate. The input
+// payload is not mutated.
+func stripBase64(p *kiroproto.Payload) (*kiroproto.Payload, []string) {
 	clone := *p
 	var collected []string
 
@@ -144,12 +147,18 @@ func stripImageBytes(p *kiroproto.Payload) (*kiroproto.Payload, []string) {
 		history := make([]kiroproto.HistoryEntry, len(clone.ConversationState.History))
 		copy(history, clone.ConversationState.History)
 		for i := range history {
-			if history[i].UserInputMessage == nil || len(history[i].UserInputMessage.Images) == 0 {
-				continue
+			if user := history[i].UserInputMessage; user != nil && len(user.Images) > 0 {
+				msg := *user
+				msg.Images = stripList(msg.Images)
+				history[i].UserInputMessage = &msg
 			}
-			msg := *history[i].UserInputMessage
-			msg.Images = stripList(msg.Images)
-			history[i].UserInputMessage = &msg
+			if arm := history[i].AssistantResponseMessage; arm != nil && arm.ReasoningContent != nil && arm.ReasoningContent.ReasoningText != nil {
+				msg := *arm
+				msg.ReasoningContent = &kiroproto.ReasoningContent{
+					ReasoningText: &kiroproto.ReasoningText{Text: arm.ReasoningContent.ReasoningText.Text},
+				}
+				history[i].AssistantResponseMessage = &msg
+			}
 		}
 		clone.ConversationState.History = history
 	}

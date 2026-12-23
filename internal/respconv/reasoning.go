@@ -32,3 +32,22 @@ func (a *responseAccumulator) accumulateOpaqueOutput(content string) {
 		a.StopReason = anthropic.StopReasonMaxTokens
 	}
 }
+
+// ReasoningBlocks returns this round's reasoning as the content blocks that
+// replay it to the model in the next round: the signed thinking of a Claude
+// model, or the redacted blobs of a GPT model. Unsigned thinking is left out
+// because Kiro ignores it.
+func (a *responseAccumulator) ReasoningBlocks() []anthropic.ContentBlock {
+	var blocks []anthropic.ContentBlock
+	if a.Signature != "" {
+		blocks = append(blocks, anthropic.ContentBlock{
+			Type:      anthropic.BlockTypeThinking,
+			Thinking:  a.ThinkingBuf.String(),
+			Signature: a.Signature,
+		})
+	}
+	for _, data := range a.RedactedContents {
+		blocks = append(blocks, anthropic.ContentBlock{Type: anthropic.BlockTypeRedactedThinking, Data: data})
+	}
+	return blocks
+}

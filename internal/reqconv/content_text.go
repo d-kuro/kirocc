@@ -30,8 +30,7 @@ func ExtractTextContent(content anthropic.MessageContent) string {
 }
 
 // handledSeparately reports whether a block type stays out of the message text:
-// tool use/results and images are carried in their own fields, thinking is
-// dropped.
+// tool use/results, images and thinking are carried in their own fields.
 func handledSeparately(blockType string) bool {
 	switch blockType {
 	case anthropic.BlockTypeThinking, anthropic.BlockTypeRedactedThinking, anthropic.BlockTypeToolUse, anthropic.BlockTypeToolResult, anthropic.BlockTypeImage, anthropic.BlockTypeToolReference,

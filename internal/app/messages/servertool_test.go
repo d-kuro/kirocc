@@ -1,7 +1,7 @@
 package messages
 
 import (
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -69,58 +69,20 @@ func TestParseToolSearchInput(t *testing.T) {
 	}
 }
 
-func TestAppendSearchMessages_RedactedThinkingReplay(t *testing.T) {
+// The next round sees the reasoning of the round it continues, ahead of the
+// server tool call.
+func TestAppendSearchMessages_ReasoningReplay(t *testing.T) {
 	o := &serverToolOrchestrator{}
-	nameMap := reqconv.NewToolNameMap()
-
-	tests := []struct {
-		name      string
-		redacted  []string
-		wantBlobs []string
-	}{
-		{
-			name:      "no blobs",
-			redacted:  nil,
-			wantBlobs: nil,
-		},
-		{
-			name:      "single blob replayed",
-			redacted:  []string{"blob-1"},
-			wantBlobs: []string{"blob-1"},
-		},
-		{
-			name:      "multiple blobs kept as separate blocks",
-			redacted:  []string{"blob-1", "blob-2"},
-			wantBlobs: []string{"blob-1", "blob-2"},
-		},
+	reasoning := []anthropic.ContentBlock{
+		{Type: anthropic.BlockTypeThinking, Thinking: "plan", Signature: "sig"},
+		{Type: anthropic.BlockTypeRedactedThinking, Data: "blob"},
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			msgs := o.appendSearchMessages(nil, "srvtoolu_x", map[string]any{"query": "q"}, []string{"tool_a"}, nil, nameMap, tt.redacted)
-			if len(msgs) != 2 {
-				t.Fatalf("len(msgs) = %d, want 2", len(msgs))
-			}
-			assistant := msgs[0]
-			if assistant.Role != "assistant" {
-				t.Fatalf("first message role = %q, want assistant", assistant.Role)
-			}
-			var gotBlobs []string
-			var hasServerToolUse bool
-			for _, b := range assistant.Content.Blocks {
-				switch b.Type {
-				case anthropic.BlockTypeRedactedThinking:
-					gotBlobs = append(gotBlobs, b.Data)
-				case anthropic.BlockTypeServerToolUse:
-					hasServerToolUse = true
-				}
-			}
-			if !hasServerToolUse {
-				t.Fatal("missing server_tool_use block")
-			}
-			if !slices.Equal(gotBlobs, tt.wantBlobs) {
-				t.Fatalf("redacted blobs = %v, want %v", gotBlobs, tt.wantBlobs)
-			}
-		})
+	msgs := o.appendSearchMessages(nil, "srvtoolu_x", map[string]any{"query": "q"}, []string{"tool_a"}, nil, reqconv.NewToolNameMap(), reasoning)
+	if len(msgs) != 2 || msgs[0].Role != "assistant" {
+		t.Fatalf("msgs = %+v, want an assistant message and its result", msgs)
+	}
+	blocks := msgs[0].Content.Blocks
+	if len(blocks) != 3 || !reflect.DeepEqual(blocks[:2], reasoning) || blocks[2].Type != anthropic.BlockTypeServerToolUse {
+		t.Errorf("assistant blocks = %+v, want the reasoning followed by server_tool_use", blocks)
 	}
 }

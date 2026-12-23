@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -200,8 +201,42 @@ func (c *HTTPClient) endpointURL(region string) string {
 	return fmt.Sprintf("https://runtime.%s.kiro.dev/", c.effectiveRegion(region))
 }
 
+// reasonThinkingSignatureInvalid is the reason of the 400 that rejects a request
+// for replayed thinking whose signature Kiro did not issue.
+const reasonThinkingSignatureInvalid = "THINKING_SIGNATURE_INVALID"
+
 // GenerateAssistantResponse sends a request to the Kiro API with retry logic.
+// When Kiro rejects the signature of replayed thinking it asks once more without
+// the thinking, as Kiro CLI does: the conversation stays usable, and the model
+// only loses its earlier reasoning.
 func (c *HTTPClient) GenerateAssistantResponse(ctx context.Context, token string, payload *kiroproto.Payload, region string) (*Response, error) {
+	resp, err := c.generate(ctx, token, payload, region)
+	if ue, ok := errors.AsType[*UpstreamError](err); ok && ue.Reason == reasonThinkingSignatureInvalid {
+		_, short := logging.TraceIDs(ctx)
+		slog.WarnContext(ctx, "kiro: thinking signature rejected, retrying without thinking", "trace_id", short)
+		return c.generate(ctx, token, withoutReasoning(payload), region)
+	}
+	return resp, err
+}
+
+// withoutReasoning returns a copy of the payload whose history carries no
+// reasoning.
+func withoutReasoning(p *kiroproto.Payload) *kiroproto.Payload {
+	out := *p
+	out.ConversationState.History = slices.Clone(p.ConversationState.History)
+	for i, entry := range out.ConversationState.History {
+		if entry.AssistantResponseMessage == nil {
+			continue
+		}
+		msg := *entry.AssistantResponseMessage
+		msg.ReasoningContent = nil
+		out.ConversationState.History[i].AssistantResponseMessage = &msg
+	}
+	return &out
+}
+
+// generate sends one payload, retrying transient failures.
+func (c *HTTPClient) generate(ctx context.Context, token string, payload *kiroproto.Payload, region string) (*Response, error) {
 	endpoint := c.endpointURL(region)
 
 	if c.otel {

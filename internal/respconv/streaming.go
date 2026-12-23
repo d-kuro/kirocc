@@ -419,10 +419,8 @@ func (s *SSEWriter) RecordTail(e kiroproto.Event) {
 	s.acc.ProcessEvent(e)
 }
 
-// RedactedContents returns the redacted reasoning blobs accumulated this round.
-func (s *SSEWriter) RedactedContents() []string {
-	return s.acc.RedactedContents
-}
+// ReasoningBlocks: see responseAccumulator.ReasoningBlocks.
+func (s *SSEWriter) ReasoningBlocks() []anthropic.ContentBlock { return s.acc.ReasoningBlocks() }
 
 // SetDrainOnStop marks the stream as draining after an adapter-side stop when
 // a completed tool call exists. Set for models that emit a trailing

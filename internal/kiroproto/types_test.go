@@ -1,6 +1,7 @@
 package kiroproto
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -156,7 +157,7 @@ func TestAssistantResponseMessage_ReasoningContent(t *testing.T) {
 	tests := []struct {
 		name         string
 		arm          AssistantResponseMessage
-		wantKey      bool
+		want         string   // JSON of reasoningContent, "" when the key is absent
 		wantKeyOrder []string // exact wire order of present keys
 	}{
 		{
@@ -169,13 +170,19 @@ func TestAssistantResponseMessage_ReasoningContent(t *testing.T) {
 					RedactedContent: "base64blob",
 				},
 			},
-			wantKey:      true,
+			want:         `{"redactedContent":"base64blob"}`,
 			wantKeyOrder: []string{"messageId", "content", "toolUses", "reasoningContent"},
 		},
 		{
-			name:    "nil reasoning content omits the key",
-			arm:     AssistantResponseMessage{MessageID: "mid", Content: "hi"},
-			wantKey: false,
+			name: "signed thinking keeps an empty text",
+			arm: AssistantResponseMessage{
+				ReasoningContent: &ReasoningContent{ReasoningText: &ReasoningText{Signature: "sig"}},
+			},
+			want: `{"reasoningText":{"text":"","signature":"sig"}}`,
+		},
+		{
+			name: "nil reasoning content omits the key",
+			arm:  AssistantResponseMessage{MessageID: "mid", Content: "hi"},
 		},
 	}
 	for _, tt := range tests {
@@ -184,19 +191,12 @@ func TestAssistantResponseMessage_ReasoningContent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var m map[string]any
+			var m map[string]jsontext.Value
 			if err := json.Unmarshal(data, &m); err != nil {
 				t.Fatal(err)
 			}
-			_, ok := m["reasoningContent"]
-			if ok != tt.wantKey {
-				t.Fatalf("reasoningContent present = %v, want %v (json: %s)", ok, tt.wantKey, data)
-			}
-			if tt.wantKey {
-				rc := m["reasoningContent"].(map[string]any)
-				if rc["redactedContent"] != "base64blob" {
-					t.Fatalf("redactedContent = %v", rc["redactedContent"])
-				}
+			if got := string(m["reasoningContent"]); got != tt.want {
+				t.Fatalf("reasoningContent = %s, want %s", got, tt.want)
 			}
 			if tt.wantKeyOrder != nil {
 				assertKeyOrder(t, data, tt.wantKeyOrder)

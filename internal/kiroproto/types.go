@@ -164,10 +164,20 @@ type AssistantResponseMessage struct {
 	ReasoningContent *ReasoningContent `json:"reasoningContent,omitempty"`
 }
 
-// ReasoningContent carries the opaque redacted reasoning blob that GPT 5.6
-// models emit and require replayed on tool-use continuation.
+// ReasoningContent carries the reasoning behind an assistant message back to
+// the model. Exactly one field is set: ReasoningText for Claude models,
+// RedactedContent for GPT 5.6 models, which require their opaque blob replayed
+// on tool-use continuation.
 type ReasoningContent struct {
-	RedactedContent string `json:"redactedContent"` // base64-encoded
+	ReasoningText   *ReasoningText `json:"reasoningText,omitempty"`
+	RedactedContent string         `json:"redactedContent,omitempty"` // base64-encoded
+}
+
+// ReasoningText is Claude thinking as the model returned it. The signature
+// holds the full thinking; the text may be a summary or empty.
+type ReasoningText struct {
+	Text      string `json:"text"`
+	Signature string `json:"signature"`
 }
 
 // HistoryToolUse represents a tool call in an assistant history message.

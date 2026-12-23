@@ -144,6 +144,39 @@ func TestE2E_Advisor_MaxTokens(t *testing.T) {
 	}
 }
 
+// The executor continues its own reasoning after the advisor answers.
+func TestE2E_Advisor_ThinkingReplayedInNextRound(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			client := &multiResponseClient{responses: [][]any{
+				append([]any{
+					"reasoningContentEvent", mustJSON(map[string]string{"text": "I should ask."}),
+					"reasoningContentEvent", mustJSON(map[string]string{"signature": "sig-1"}),
+				}, advisorCallEvents()...),
+				advisorAdviceEvents("advice"),
+				textEvents("done"),
+			}}
+			srv := newE2EServerWithClient(t, client)
+			defer srv.Close()
+
+			req := strings.Replace(advisorNonStreamingRequest, `"max_tokens":1024`, fmt.Sprintf(`"max_tokens":1024,"stream":%t`, stream), 1)
+			resp := postMessages(t, srv.URL, req)
+			defer func() { _ = resp.Body.Close() }()
+			requireStatus(t, resp, 200)
+			_, _ = io.Copy(io.Discard, resp.Body)
+
+			if client.callCount != 3 {
+				t.Fatalf("upstream calls = %d, want 3", client.callCount)
+			}
+			history := client.payloads[2].ConversationState.History
+			got := string(mustJSON(history[len(history)-1].AssistantResponseMessage.ReasoningContent))
+			if want := `{"reasoningText":{"text":"I should ask.","signature":"sig-1"}}`; got != want {
+				t.Errorf("reasoningContent = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // An unresolvable advisor model must yield advisor_tool_result_error with
 // model_not_found — never an HTTP error, and no advisor upstream call.
 func TestE2E_Advisor_ModelNotFound(t *testing.T) {
