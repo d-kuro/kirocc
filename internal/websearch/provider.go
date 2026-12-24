@@ -17,13 +17,14 @@ import (
 const (
 	ProviderBrave  = "brave"
 	ProviderTavily = "tavily"
-	ProviderExa    = "exa"
-	ProviderCustom = "custom"
+	ProviderExa      = "exa"
+	ProviderKeenable = "keenable"
+	ProviderCustom   = "custom"
 )
 
 // Providers lists the identifiers New accepts, for flag help and validation
 // messages.
-var Providers = []string{ProviderBrave, ProviderTavily, ProviderExa, ProviderCustom}
+var Providers = []string{ProviderBrave, ProviderTavily, ProviderExa, ProviderKeenable, ProviderCustom}
 
 // DefaultTimeout bounds one provider call. A search the executor model is
 // waiting on must fail fast rather than hold the stream open.
@@ -37,14 +38,16 @@ const maxBodyBytes = 4 << 20
 // test can point a provider at a local server.
 type endpoints struct {
 	brave  string
-	tavily string
-	exa    string
+	tavily   string
+	exa      string
+	keenable string
 }
 
 var defaultEndpoints = endpoints{
 	brave:  "https://api.search.brave.com/res/v1/web/search",
-	tavily: "https://api.tavily.com/search",
-	exa:    "https://api.exa.ai/search",
+	tavily:   "https://api.tavily.com/search",
+	exa:      "https://api.exa.ai/search",
+	keenable: "https://api.keenable.ai/v1/search",
 }
 
 // Config selects and configures the search provider. An empty Provider means
@@ -71,7 +74,7 @@ func (c Config) Validate() error {
 		return nil
 	}
 	switch c.Provider {
-	case ProviderBrave, ProviderTavily, ProviderExa:
+	case ProviderBrave, ProviderTavily, ProviderExa, ProviderKeenable:
 		if c.APIKey == "" {
 			return fmt.Errorf("web-search-api-key is required for provider %q", c.Provider)
 		}
@@ -204,6 +207,24 @@ func (p *httpProvider) buildRequest(ctx context.Context, q Query) (*http.Request
 			h.Set("x-api-key", p.apiKey)
 		})
 
+	case ProviderKeenable:
+		query := q.Text
+		payload := map[string]any{"query": query, "max_results": q.MaxResults}
+		if len(q.AllowedDomains) == 1 {
+			payload["site"] = q.AllowedDomains[0]
+		} else if len(q.AllowedDomains) > 1 {
+			for _, d := range q.AllowedDomains {
+				query += " site:" + d
+			}
+			payload["query"] = query
+		}
+		if len(q.BlockedDomains) > 0 {
+			payload["exclude_domains"] = q.BlockedDomains
+		}
+		return p.jsonRequest(ctx, p.eps.keenable, payload, func(h http.Header) {
+			h.Set("Authorization", "Bearer "+p.apiKey)
+		})
+
 	case ProviderCustom:
 		// Same contract as the built-in web search server Claude Desktop talks
 		// to: POST {q}, answer with a results[] array. That makes an existing
@@ -297,6 +318,24 @@ func (p *httpProvider) parse(body []byte) ([]Result, error) {
 		out := make([]Result, 0, len(parsed.Results))
 		for _, r := range parsed.Results {
 			out = appendResult(out, r.Title, r.URL, r.Text, r.PublishedDate)
+		}
+		return out, nil
+
+	case ProviderKeenable:
+		var parsed struct {
+			Results []struct {
+				Title       string `json:"title"`
+				URL         string `json:"url"`
+				Snippet     string `json:"snippet"`
+				PublishedAt string `json:"published_at"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return nil, err
+		}
+		out := make([]Result, 0, len(parsed.Results))
+		for _, r := range parsed.Results {
+			out = appendResult(out, r.Title, r.URL, r.Snippet, r.PublishedAt)
 		}
 		return out, nil
 

@@ -128,7 +128,7 @@ API keys are available for Kiro Pro, Pro+, Pro Max, and Power subscribers. On gr
 | `-model-discovery`         | `true`                    | Fetch Kiro's model catalog at startup                                                            |
 | `-keepalive-interval`      | `15s`                     | SSE idle keep-alive interval (0 = disabled)                                                      |
 | `-response-header-timeout` | `30s`                     | Max wait for Kiro response headers (0 = no limit, otherwise >= 1s)                               |
-| `-web-search-provider`     | (none)                    | Run `web_search_20250305` proxy-side via `brave`, `tavily`, `exa` or `custom`; empty disables it |
+| `-web-search-provider`     | (none)                    | Run `web_search_20250305` proxy-side via `brave`, `tavily`, `exa`, `keenable` or `custom`; empty disables it |
 | `-web-search-api-key`      | (none)                    | API key for the search provider                                                                  |
 | `-web-search-url`          | (none)                    | Endpoint for `-web-search-provider custom`                                                       |
 | `-web-search-max-results`  | `5`                       | Results per search                                                                               |
@@ -464,6 +464,7 @@ kirocc -web-search-provider tavily -web-search-api-key "$TAVILY_API_KEY"
 | `brave`  | `api.search.brave.com` | `X-Subscription-Token`                    |
 | `tavily` | `api.tavily.com`       | `Authorization: Bearer`                   |
 | `exa`    | `api.exa.ai`           | `x-api-key`                               |
+| `keenable` | `api.keenable.ai`    | `Authorization: Bearer`                   |
 | `custom` | `-web-search-url`      | `Authorization: Bearer` when a key is set |
 
 The `custom` provider posts `{"q": "…", "max_results": n}` and reads `{"results": [{"title", "url", "snippet"|"content"|"description", "page_age"|"age"}]}`, so an endpoint written for Claude Desktop's built-in web search server works unchanged.

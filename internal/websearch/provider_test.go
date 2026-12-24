@@ -45,7 +45,7 @@ func (rec *recordingServer) provider(name, apiKey string) *httpProvider {
 		apiKey: apiKey,
 		url:    rec.srv.URL,
 		client: rec.srv.Client(),
-		eps:    endpoints{brave: rec.srv.URL, tavily: rec.srv.URL, exa: rec.srv.URL},
+		eps:    endpoints{brave: rec.srv.URL, tavily: rec.srv.URL, exa: rec.srv.URL, keenable: rec.srv.URL},
 	}
 	return p
 }
@@ -255,5 +255,29 @@ func TestNewDisabledReturnsNilProvider(t *testing.T) {
 	}
 	if _, err := New(Config{Provider: "brave"}); err == nil {
 		t.Error("New with a missing key = nil error, want a startup error")
+	}
+}
+
+func TestKeenableSearch(t *testing.T) {
+	rec := newRecordingServer(t, 200, `{"query":"golang","mode":"pro","results":[{"title":"Go Docs","url":"https://go.dev","snippet":"The Go programming language","published_at":"2026-11-01T00:00:00Z"}]}`)
+	p := rec.provider(ProviderKeenable, "kn-key")
+
+	results, err := p.Search(context.Background(), Query{
+		Text:           "golang",
+		MaxResults:     5,
+		AllowedDomains: []string{"go.dev"},
+		BlockedDomains: []string{"spam.example"},
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if got := rec.header.Get("Authorization"); got != "Bearer kn-key" {
+		t.Errorf("Authorization = %q, want Bearer kn-key", got)
+	}
+	if rec.body["query"] != "golang" || rec.body["site"] != "go.dev" {
+		t.Errorf("body = %+v, want query and site", rec.body)
+	}
+	if len(results) != 1 || results[0].Title != "Go Docs" || results[0].Snippet != "The Go programming language" || results[0].PageAge != "2026-11-01T00:00:00Z" {
+		t.Errorf("results = %+v", results)
 	}
 }
