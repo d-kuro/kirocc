@@ -276,3 +276,25 @@ func captureFile(t *testing.T, target **os.File, fn func()) string {
 	}
 	return string(out)
 }
+
+func TestParseFlagsParallelSearch(t *testing.T) {
+	for _, viaEnv := range []bool{false, true} {
+		args := []string{"-web-search-provider", "parallel"}
+		if viaEnv {
+			args = nil
+			t.Setenv("KIROCC_WEB_SEARCH_PROVIDER", "parallel")
+		}
+		cfg, _, err := parseFlags(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if viaEnv {
+			if err := config.ApplyEnvOverrides(&cfg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if cfg.WebSearch.Provider != "parallel" || cfg.WebSearch.Validate() != nil {
+			t.Fatalf("parallel not selectable (viaEnv=%t)", viaEnv)
+		}
+	}
+}
