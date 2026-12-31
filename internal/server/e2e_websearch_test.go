@@ -1,14 +1,18 @@
 package server
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"io"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/d-kuro/kirocc/internal/auth"
 	"github.com/d-kuro/kirocc/internal/kiroclient"
+	"github.com/d-kuro/kirocc/internal/logging"
 	"github.com/d-kuro/kirocc/internal/websearch"
 )
 
@@ -24,12 +28,13 @@ const webSearchRequest = `{
 
 // stubSearch is a provider that records its queries and returns scripted hits.
 type stubSearch struct {
+	name    string
 	queries []string
 	results []websearch.Result
 	err     error
 }
 
-func (s *stubSearch) Name() string { return "stub" }
+func (s *stubSearch) Name() string { return cmp.Or(s.name, "stub") }
 
 func (s *stubSearch) Search(_ context.Context, q websearch.Query) ([]websearch.Result, error) {
 	s.queries = append(s.queries, q.Text)
@@ -268,5 +273,58 @@ func TestE2E_WebSearch_NoProviderIsRefused(t *testing.T) {
 	}
 	if client.captured != nil {
 		t.Error("the request reached Kiro, want it refused before any upstream call")
+	}
+}
+
+func TestE2E_WebSearch_SuccessLogging(t *testing.T) {
+	const query = "synthetic private forecast"
+	for _, tc := range []struct {
+		name, provider   string
+		stream, logQuery bool
+	}{
+		{"parallel", websearch.ProviderParallel, false, false},
+		{"parallel streaming", websearch.ProviderParallel, true, false},
+		{"brave", websearch.ProviderBrave, false, true},
+		{"brave streaming", websearch.ProviderBrave, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			old := slog.Default()
+			slog.SetDefault(slog.New(logging.NewOTelHandler(&logs, slog.LevelInfo)))
+			t.Cleanup(func() { slog.SetDefault(old) })
+
+			p := &stubSearch{name: tc.provider, results: []websearch.Result{{URL: "https://example.org/"}}}
+			client := &multiResponseClient{responses: [][]any{webSearchCallEvents(query), textEvents("Done")}}
+			func() {
+				srv := newE2EServerWithWebSearch(t, client, p)
+				defer srv.Close()
+				body := webSearchRequest
+				if tc.stream {
+					body = strings.Replace(body, `"max_tokens":1024,`, `"max_tokens":1024,"stream":true,`, 1)
+				}
+				resp := postMessages(t, srv.URL, body)
+				defer func() { _ = resp.Body.Close() }()
+				requireStatus(t, resp, 200)
+				if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			if len(p.queries) != 1 || p.queries[0] != query {
+				t.Fatalf("provider queries = %v", p.queries)
+			}
+			if !tc.logQuery && strings.Contains(logs.String(), query) {
+				t.Error("Parallel query leaked into INFO logs")
+			}
+			for line := range strings.SplitSeq(logs.String(), "\n") {
+				if strings.Contains(line, `"body":"web search executed"`) {
+					if !strings.Contains(line, `"provider":"`+tc.provider+`"`) || !strings.Contains(line, `"results":1`) ||
+						strings.Contains(line, `"query":`) != tc.logQuery || strings.Contains(line, query) != tc.logQuery {
+						t.Error("unexpected search success attributes")
+					}
+					return
+				}
+			}
+			t.Fatal("missing web search success log")
+		})
 	}
 }

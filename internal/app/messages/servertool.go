@@ -489,10 +489,13 @@ func (o *serverToolOrchestrator) executeWebSearch(ctx context.Context, short str
 			"provider", o.wsCtx.ProviderName(), "error_code", code, "err", err)
 		return nil, code
 	}
-	slog.InfoContext(ctx, "web search executed",
-		"trace_id", short, "round", round+1,
-		"provider", o.wsCtx.ProviderName(), "query", query, "results", len(results),
-	)
+	provider := o.wsCtx.ProviderName()
+	args := []any{"trace_id", short, "round", round + 1, "provider", provider}
+	if provider != websearch.ProviderParallel {
+		args = append(args, "query", query)
+	}
+	args = append(args, "results", len(results))
+	slog.InfoContext(ctx, "web search executed", args...)
 	return results, ""
 }
 

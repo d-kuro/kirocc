@@ -15,15 +15,16 @@ import (
 
 // Provider identifiers accepted by Config.Provider.
 const (
-	ProviderBrave  = "brave"
-	ProviderTavily = "tavily"
-	ProviderExa    = "exa"
-	ProviderCustom = "custom"
+	ProviderBrave    = "brave"
+	ProviderTavily   = "tavily"
+	ProviderExa      = "exa"
+	ProviderCustom   = "custom"
+	ProviderParallel = "parallel"
 )
 
 // Providers lists the identifiers New accepts, for flag help and validation
 // messages.
-var Providers = []string{ProviderBrave, ProviderTavily, ProviderExa, ProviderCustom}
+var Providers = []string{ProviderBrave, ProviderTavily, ProviderExa, ProviderCustom, ProviderParallel}
 
 // DefaultTimeout bounds one provider call. A search the executor model is
 // waiting on must fail fast rather than hold the stream open.
@@ -75,6 +76,8 @@ func (c Config) Validate() error {
 		if c.APIKey == "" {
 			return fmt.Errorf("web-search-api-key is required for provider %q", c.Provider)
 		}
+	case ProviderParallel:
+		// Anonymous MCP uses a fixed endpoint.
 	case ProviderCustom:
 		if c.URL == "" {
 			return fmt.Errorf("web-search-url is required for provider %q", c.Provider)
@@ -105,6 +108,9 @@ func New(cfg Config) (Provider, error) {
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
+	}
+	if cfg.Provider == ProviderParallel {
+		return newParallel(timeout), nil
 	}
 	p := &httpProvider{
 		name:   cfg.Provider,

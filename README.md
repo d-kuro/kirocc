@@ -17,7 +17,7 @@ Just set `ANTHROPIC_BASE_URL` from any Anthropic API client (e.g., Claude Code) 
 - **Extended Thinking** — Enable via the `thinking` field or the `[1m]` suffix and set its depth with `output_config.effort`. Both travel natively in `additionalModelRequestFields`, limited to the values each model accepts. Earlier thinking goes back to Kiro with its signature, so reasoning carries over tool rounds
 - **PDF input** — Passes base64 PDFs to Kiro, from user messages and from tool results such as Claude Code's `Read`. See [Documents](#documents)
 - **Tool Search** — Proxy-side implementation of Anthropic's [Tool Search Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool). Supports `tool_search_tool_regex_20251119` and `tool_search_tool_bm25_20251119` with `defer_loading` for on-demand tool discovery
-- **Web Search** — Opt-in proxy-side implementation of Anthropic's [web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) (`web_search_20250305`), which Claude Code's `WebSearch` uses. Kiro has no web search, so the search runs here against Brave, Tavily, Exa or your own endpoint (`-web-search-provider`). Without a provider a request carrying the tool is refused rather than answered without the search
+- **Web Search** — Opt-in proxy-side implementation of Anthropic's [web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) (`web_search_20250305`), which Claude Code's `WebSearch` uses. Kiro has no web search, so the search runs here against Brave, Tavily, Exa, Parallel or your own endpoint (`-web-search-provider`). Without a provider a request carrying the tool is refused rather than answered without the search
 - **Prompt Caching** — Kiro caches prompts automatically. Anthropic `cache_control` is accepted but has no effect. A `max_tokens: 0` request, which fills the cache without a reply on the Anthropic API, is refused with a 400 because Kiro always replies
 - **Truncation detection** — Automatically injects a notice into the next request when a response is truncated
 - **Retry** — Exponential backoff retry for 403 (token expiry), 429, and 5xx errors. Also retries thinking-only (empty visible) responses
@@ -128,7 +128,7 @@ API keys are available for Kiro Pro, Pro+, Pro Max, and Power subscribers. On gr
 | `-model-discovery`         | `true`                    | Fetch Kiro's model catalog at startup                                                            |
 | `-keepalive-interval`      | `15s`                     | SSE idle keep-alive interval (0 = disabled)                                                      |
 | `-response-header-timeout` | `30s`                     | Max wait for Kiro response headers (0 = no limit, otherwise >= 1s)                               |
-| `-web-search-provider`     | (none)                    | Run `web_search_20250305` proxy-side via `brave`, `tavily`, `exa` or `custom`; empty disables it |
+| `-web-search-provider`     | (none)                    | Call `web_search_20250305` via `brave`, `tavily`, `exa`, `parallel` or `custom` (off by default) |
 | `-web-search-api-key`      | (none)                    | API key for the search provider                                                                  |
 | `-web-search-url`          | (none)                    | Endpoint for `-web-search-provider custom`                                                       |
 | `-web-search-max-results`  | `5`                       | Results per search                                                                               |
@@ -459,12 +459,15 @@ kirocc runs the search itself, structured like Tool Search above:
 kirocc -web-search-provider tavily -web-search-api-key "$TAVILY_API_KEY"
 ```
 
-| Provider | Endpoint               | Auth header                               |
-| -------- | ---------------------- | ----------------------------------------- |
-| `brave`  | `api.search.brave.com` | `X-Subscription-Token`                    |
-| `tavily` | `api.tavily.com`       | `Authorization: Bearer`                   |
-| `exa`    | `api.exa.ai`           | `x-api-key`                               |
-| `custom` | `-web-search-url`      | `Authorization: Bearer` when a key is set |
+| Provider   | Endpoint               | Auth header                               |
+| ---------- | ---------------------- | ----------------------------------------- |
+| `brave`    | `api.search.brave.com` | `X-Subscription-Token`                    |
+| `tavily`   | `api.tavily.com`       | `Authorization: Bearer`                   |
+| `exa`      | `api.exa.ai`           | `x-api-key`                               |
+| `parallel` | `mcp.parallel.ai`      | None (anonymous MCP)                      |
+| `custom`   | `-web-search-url`      | `Authorization: Bearer` when a key is set |
+
+Use `kirocc -web-search-provider parallel` or set `KIROCC_WEB_SEARCH_PROVIDER=parallel` to search without a search API key. Kiro authentication is unchanged. Each search sends the model's query to `https://mcp.parallel.ai/mcp?tools=web_search`. Parallel also sees the source IP address of the connection. Queries can contain details from the conversation, so avoid sensitive information. Anonymous rate limits apply. Domain filters run locally. Parallel ignores the search API key and custom URL and does not fall back to another provider.
 
 The `custom` provider posts `{"q": "…", "max_results": n}` and reads `{"results": [{"title", "url", "snippet"|"content"|"description", "page_age"|"age"}]}`, so an endpoint written for Claude Desktop's built-in web search server works unchanged.
 
